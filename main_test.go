@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/msjurset/when/internal/probe"
 )
 
 func TestRunVersionCompletionsAndDateMath(t *testing.T) {
@@ -35,5 +38,58 @@ func TestRunVersionCompletionsAndDateMath(t *testing.T) {
 	out.Reset()
 	if code := run([]string{"-json", "tokyo"}, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "Asia/Tokyo") {
 		t.Fatalf("-json tokyo failed: code=%d out=%q", code, out.String())
+	}
+}
+
+func TestWrapText(t *testing.T) {
+	lines := wrapText("one two three four five six", 10)
+	if len(lines) < 3 {
+		t.Fatalf("expected >= 3 wrapped lines, got %v", lines)
+	}
+	for _, l := range lines {
+		if len(l) > 10 {
+			t.Errorf("line %q exceeds max width 10", l)
+		}
+	}
+
+	// Hard break on long path token
+	hard := wrapText("/very/long/path/without/any/spaces/at/all", 12)
+	if len(hard) != 4 {
+		t.Fatalf("expected 4 hard-wrapped lines, got %v", hard)
+	}
+}
+
+func TestRenderResultHangingIndent(t *testing.T) {
+	ts := time.Date(2026, 12, 6, 8, 1, 0, 0, time.UTC)
+	res := probe.Result{
+		Target: "cron",
+		Entries: []probe.Entry{
+			{
+				Tag:      "cron",
+				Label:    "1 8 * * *",
+				Time:     &ts,
+				Relative: "in 10h",
+				Detail:   "ditto /src/path/one /dst/path/two --extra-flag --another-long-option",
+			},
+		},
+	}
+	var buf bytes.Buffer
+	renderResult(&buf, res, false, false, false, true, 80)
+	lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+	if len(lines) < 3 {
+		t.Fatalf("expected header + wrapped rows, got %d lines:\n%s", len(lines), buf.String())
+	}
+	detailsIdx := strings.Index(lines[0], "DETAILS")
+	if detailsIdx <= 0 {
+		t.Fatalf("missing DETAILS header in %q", lines[0])
+	}
+	expectedPrefix := strings.Repeat(" ", detailsIdx)
+	for _, cont := range lines[2:] {
+		if !strings.HasPrefix(cont, expectedPrefix) {
+			t.Errorf("continuation line not aligned to DETAILS column (%d):\nheader: %q\nline:   %q", detailsIdx, lines[0], cont)
+		}
+		if len(cont) > 80 {
+			t.Errorf("line exceeds terminal width 80 (len=%d): %q", len(cont), cont)
+		}
 	}
 }

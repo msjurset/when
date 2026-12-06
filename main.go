@@ -16,7 +16,7 @@ import (
 	"github.com/msjurset/when/internal/probe"
 )
 
-var version = "0.4.0"
+var version = "0.4.1"
 
 var reNegDateOffset = regexp.MustCompile(`^-\d+(mo|[dwhmsy])$`)
 
@@ -78,8 +78,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	color := false
+	termW := 0
 	if f, ok := stdout.(*os.File); ok {
 		color = shouldUseColor(f)
+		if isTTYFile(f) {
+			termW = terminalWidth(f)
+		}
 	}
 
 	if *sinceFlag != "" {
@@ -93,7 +97,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if *jsonOut {
 			return writeJSON(stdout, res)
 		}
-		renderResult(stdout, res, color, *verbose, false, !*noHeader)
+		renderResult(stdout, res, color, *verbose, false, !*noHeader, termW)
 		return 0
 	}
 
@@ -123,7 +127,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if i > 0 {
 			fmt.Fprintln(stdout)
 		}
-		renderResult(stdout, res, color, *verbose, len(targets) > 1, !*noHeader)
+		renderResult(stdout, res, color, *verbose, len(targets) > 1, !*noHeader, termW)
 	}
 
 	if *jsonOut {
@@ -135,7 +139,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return exitCode
 }
 
-func renderResult(w io.Writer, res probe.Result, color, verbose, showHeader, showColHeaders bool) {
+func renderResult(w io.Writer, res probe.Result, color, verbose, showHeader, showColHeaders bool, termW int) {
 	if showHeader {
 		fmt.Fprintf(w, "%s=== %s ===%s\n", ansi(color, "1"), res.Target, ansi(color, "0"))
 	}
@@ -191,6 +195,16 @@ func renderResult(w io.Writer, res probe.Result, color, verbose, showHeader, sho
 		rows = append(rows, r)
 	}
 
+	prefixWidth := wSource + 2 + wEvent + 2 + wWhen + 2
+	if hasAge {
+		prefixWidth += wAge + 2
+	}
+	detailWidth := 0
+	if termW > 0 && termW-prefixWidth >= 20 {
+		detailWidth = termW - prefixWidth
+	}
+	indent := strings.Repeat(" ", prefixWidth)
+
 	if showColHeaders {
 		if hasAge {
 			fmt.Fprintf(w, "%s%-*s  %-*s  %-*s  %-*s  %s%s\n",
@@ -202,6 +216,11 @@ func renderResult(w io.Writer, res probe.Result, color, verbose, showHeader, sho
 	}
 
 	for _, r := range rows {
+		lines := wrapText(r.detail, detailWidth)
+		first := ""
+		if len(lines) > 0 {
+			first = lines[0]
+		}
 		if hasAge {
 			ageText := r.age
 			if ageText == "" {
@@ -212,19 +231,76 @@ func renderResult(w io.Writer, res probe.Result, color, verbose, showHeader, sho
 				ansi(color, "1"), wEvent, r.event, ansi(color, "0"),
 				wWhen, r.when,
 				ansi(color, "33"), wAge, ageText, ansi(color, "0"),
-				r.detail)
+				first)
 		} else {
 			fmt.Fprintf(w, "%s%-*s%s  %s%-*s%s  %-*s  %s\n",
 				ansi(color, r.col), wSource, r.source, ansi(color, "0"),
 				ansi(color, "1"), wEvent, r.event, ansi(color, "0"),
 				wWhen, r.when,
-				r.detail)
+				first)
+		}
+		for _, cont := range lines[1:] {
+			fmt.Fprintf(w, "%s%s\n", indent, cont)
 		}
 	}
 
 	if verbose {
 		fmt.Fprintf(w, "%s[%.2fms]%s\n", ansi(color, "2"), res.ElapsedMs, ansi(color, "0"))
 	}
+}
+
+// wrapText wraps s to maxWidth columns on word boundaries, hard-breaking only
+// tokens longer than maxWidth. If maxWidth <= 0, s is returned as a single line.
+func wrapText(s string, maxWidth int) []string {
+	if maxWidth <= 0 || len(s) <= maxWidth {
+		return []string{s}
+	}
+	words := strings.Fields(s)
+	if len(words) == 0 {
+		return []string{""}
+	}
+	var lines []string
+	cur := ""
+	for _, w := range words {
+		if cur == "" {
+			if len(w) <= maxWidth {
+				cur = w
+			} else {
+				for len(w) > maxWidth {
+					lines = append(lines, w[:maxWidth])
+					w = w[maxWidth:]
+				}
+				cur = w
+			}
+			continue
+		}
+		if len(cur)+1+len(w) <= maxWidth {
+			cur += " " + w
+			continue
+		}
+		lines = append(lines, cur)
+		if len(w) <= maxWidth {
+			cur = w
+		} else {
+			for len(w) > maxWidth {
+				lines = append(lines, w[:maxWidth])
+				w = w[maxWidth:]
+			}
+			cur = w
+		}
+	}
+	if cur != "" {
+		lines = append(lines, cur)
+	}
+	return lines
+}
+
+func isTTYFile(f *os.File) bool {
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return (fi.Mode() & os.ModeCharDevice) != 0
 }
 
 func tagColor(tag string) string {
