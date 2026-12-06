@@ -1,4 +1,4 @@
-.TH WHEN 1 "December 2026" "when 0.5.2" "User Commands"
+.TH WHEN 1 "December 2026" "when 0.6.0" "User Commands"
 .SH NAME
 when \- local timeline, timestamp, schedule, and expiration inspector
 .SH SYNOPSIS
@@ -74,6 +74,11 @@ Comma-separated override of \fB-since\fR sources (\fBbrew\fR, \fBgit\fR,
 \fBfiles\fR, \fBdownloads\fR, \fBhistory\fR, \fBapps\fR, \fBsystem\fR,
 \fBbackup\fR, \fBdesktop\fR, \fBwake\fR, \fBlaunchd\fR, \fBbrew_casks\fR,
 \fBssh\fR, \fBdotfiles\fR).
+.TP
+.B \-explain
+Show the query plan for the given target (or \fB-since\fR window)—which probes
+match, what local files, commands, or endpoints are read, and how fields are
+parsed—without running external probes.
 .TP
 .B \-no\-header
 Omit table column headers (\fBSOURCE\fR, \fBEVENT\fR, \fBWHEN\fR, \fBAGE\fR, \fBDETAILS\fR).

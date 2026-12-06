@@ -17,7 +17,7 @@ import (
 	"github.com/msjurset/when/internal/probe"
 )
 
-var version = "0.5.2"
+var version = "0.6.0"
 
 var reNegDateOffset = regexp.MustCompile(`^-\d+(mo|[dwhmsy])$`)
 
@@ -45,6 +45,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	forceFlag := fs.Bool("force", false, "Overwrite existing config file when used with -init-config")
 	sinceFlag := fs.String("since", "", "Show timeline of local activity since window (today, yesterday, 2h, 7d, YYYY-MM-DD)")
 	onlyFlag := fs.String("only", "", "Comma-separated source filter for -since (brew,git,files,downloads,history,apps,system,backup,desktop,wake,launchd,brew_casks,ssh,dotfiles)")
+	explainFlag := fs.Bool("explain", false, "Explain which probes and data sources `when` uses for the target without running them")
 	noHeader := fs.Bool("no-header", false, "Omit table column headers")
 	jsonOut := fs.Bool("json", false, "Output structured JSON")
 	verbose := fs.Bool("v", false, "Show elapsed probe timing")
@@ -116,6 +117,18 @@ func run(args []string, stdout, stderr io.Writer) int {
 			}
 			sources = filtered
 		}
+		if *explainFlag {
+			plan, pErr := probe.ExplainSince(*sinceFlag, cfg.ConfigPath, sources, cfg.MaxPerSrc, *onlyFlag)
+			if pErr != nil {
+				fmt.Fprintf(stderr, "when: %v\n", pErr)
+				return 2
+			}
+			if *jsonOut {
+				return writeJSON(stdout, plan)
+			}
+			renderExplainPlan(stdout, plan, color)
+			return 0
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		res, err := probe.RunSince(ctx, *sinceFlag, probe.Options{
 			Sources:   &sources,
@@ -140,6 +153,28 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if len(targets) == 0 {
 		fs.Usage()
 		return 2
+	}
+
+	if *explainFlag {
+		var plans []probe.ExplainPlan
+		for i, target := range targets {
+			plan := probe.Explain(target, probe.Options{})
+			if *jsonOut {
+				plans = append(plans, plan)
+				continue
+			}
+			if i > 0 {
+				fmt.Fprintln(stdout)
+			}
+			renderExplainPlan(stdout, plan, color)
+		}
+		if *jsonOut {
+			if len(plans) == 1 {
+				return writeJSON(stdout, plans[0])
+			}
+			return writeJSON(stdout, plans)
+		}
+		return 0
 	}
 
 	var results []probe.Result
@@ -278,6 +313,39 @@ func renderResult(w io.Writer, res probe.Result, color, verbose, showHeader, sho
 
 	if verbose {
 		fmt.Fprintf(w, "%s[%.2fms]%s\n", ansi(color, "2"), res.ElapsedMs, ansi(color, "0"))
+	}
+}
+
+func renderExplainPlan(w io.Writer, plan probe.ExplainPlan, color bool) {
+	fmt.Fprintf(w, "%sTarget:%s  %s\n", ansi(color, "1"), ansi(color, "0"), plan.Target)
+	fmt.Fprintf(w, "%sRoute:%s   %s%s%s\n", ansi(color, "1"), ansi(color, "0"), ansi(color, "36"), plan.Route, ansi(color, "0"))
+	if plan.Summary != "" {
+		fmt.Fprintf(w, "%sSummary:%s %s\n", ansi(color, "1"), ansi(color, "0"), plan.Summary)
+	}
+	if len(plan.Steps) > 0 {
+		fmt.Fprintf(w, "\n%sProbes:%s\n", ansi(color, "1"), ansi(color, "0"))
+		wTag, wSrc := 0, 0
+		for _, s := range plan.Steps {
+			if len(s.Tag)+2 > wTag {
+				wTag = len(s.Tag) + 2
+			}
+			if len(s.Source) > wSrc {
+				wSrc = len(s.Source)
+			}
+		}
+		if wSrc > 42 {
+			wSrc = 42
+		}
+		for _, s := range plan.Steps {
+			tag := fmt.Sprintf("[%s]", s.Tag)
+			fmt.Fprintf(w, "  %s%-*s%s  %s%-*s%s  %s\n",
+				ansi(color, tagColor(s.Tag)), wTag, tag, ansi(color, "0"),
+				ansi(color, "1"), wSrc, s.Source, ansi(color, "0"),
+				s.Detail)
+		}
+	}
+	if len(plan.Disabled) > 0 {
+		fmt.Fprintf(w, "\n%sDisabled in config:%s %s\n", ansi(color, "2"), ansi(color, "0"), strings.Join(plan.Disabled, ", "))
 	}
 }
 

@@ -39,6 +39,16 @@ func TestRunVersionCompletionsAndDateMath(t *testing.T) {
 	if code := run([]string{"-json", "tokyo"}, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "Asia/Tokyo") {
 		t.Fatalf("-json tokyo failed: code=%d out=%q", code, out.String())
 	}
+
+	out.Reset()
+	if code := run([]string{"-explain", "sleep"}, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "pmset -g log") {
+		t.Fatalf("-explain sleep failed: code=%d out=%q", code, out.String())
+	}
+
+	out.Reset()
+	if code := run([]string{"-explain", "-since", "today"}, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "Timeline Window Probe") {
+		t.Fatalf("-explain -since today failed: code=%d out=%q", code, out.String())
+	}
 }
 
 func TestWrapText(t *testing.T) {

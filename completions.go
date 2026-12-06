@@ -35,6 +35,7 @@ _when() {
     '-force[Overwrite existing config file when used with -init-config]' \
     '-since[Show timeline of local activity since window]:window:(today yesterday 1h 2h 24h 7d 2w)' \
     '-only[Comma-separated source filter for -since]:sources:(brew git files downloads history apps system backup desktop wake launchd brew_casks ssh dotfiles)' \
+    '-explain[Explain which probes and data sources when uses for the target]' \
     '-no-header[Omit table column headers]' \
     '-json[Output structured JSON]' \
     '-v[Show elapsed probe timing]' \
@@ -58,7 +59,7 @@ const bashCompletion = `_when() {
   COMPREPLY=()
   cur="${COMP_WORDS[COMP_CWORD]}"
   prev="${COMP_WORDS[COMP_CWORD-1]}"
-  opts="-config -init-config -force -since -only -no-header -json -v -completion -version -help"
+  opts="-config -init-config -force -since -only -explain -no-header -json -v -completion -version -help"
 
   case "$prev" in
     -completion)
