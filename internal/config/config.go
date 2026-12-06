@@ -173,6 +173,15 @@ var AllSourceNames = []string{
 	"local_bin", "python_tools", "cargo_bins", "node_globals",
 }
 
+// AllEnabled returns a SinceSources with every supported source toggled ON.
+func AllEnabled() SinceSources {
+	var s SinceSources
+	for _, name := range AllSourceNames {
+		s.SetByName(name, true)
+	}
+	return s
+}
+
 // ApplyOnlyFilter returns a SinceSources with ONLY the comma-separated sources enabled.
 func ApplyOnlyFilter(spec string) (SinceSources, error) {
 	var s SinceSources

@@ -64,6 +64,7 @@ when -init-config
 | `-force` | Overwrite existing config file when used with `-init-config` |
 | `-since <window>` | Timeline since `today`, `yesterday`, `2h`, `7d`, `2w`, or `YYYY-MM-DD` |
 | `-only <sources>` | Comma-separated source override for `-since` |
+| `-all` | Enable all 24 `-since` sources regardless of config toggles |
 | `-explain` | Show which probes and data sources `when` uses for the target without running them |
 | `-no-header` | Omit table column headers |
 | `-json` | Output structured JSON |

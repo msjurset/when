@@ -1,4 +1,4 @@
-.TH WHEN 1 "December 2026" "when 0.7.0" "User Commands"
+.TH WHEN 1 "December 2026" "when 0.7.1" "User Commands"
 .SH NAME
 when \- local timeline, timestamp, schedule, and expiration inspector
 .SH SYNOPSIS
@@ -76,6 +76,10 @@ Comma-separated override of \fB-since\fR sources (\fBbrew\fR, \fBgit\fR,
 \fBbrew_casks\fR, \fBssh\fR, \fBdotfiles\fR, \fBcrashes\fR, \fBmac_updates\fR,
 \fBscreenshots\fR, \fBtrash\fR, \fBdocuments\fR, \fBlocal_bin\fR,
 \fBpython_tools\fR, \fBcargo_bins\fR, \fBnode_globals\fR).
+.TP
+.B \-all
+Enable all 24 \fB-since\fR sources for this run regardless of
+\fI~/.config/when/config.toml\fR toggles.
 .TP
 .B \-explain
 Show the query plan for the given target (or \fB-since\fR window)—which probes

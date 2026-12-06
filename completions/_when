@@ -14,6 +14,7 @@ _when() {
     '-force[Overwrite existing config file when used with -init-config]' \
     '-since[Show timeline of local activity since window]:window:(today yesterday 1h 2h 24h 7d 2w)' \
     '-only[Comma-separated source filter for -since]:sources:(brew git files downloads history apps system backup desktop wake sleep launchd brew_casks ssh dotfiles crashes mac_updates screenshots trash documents local_bin python_tools cargo_bins node_globals)' \
+    '-all[Enable all 24 -since sources regardless of config toggles]' \
     '-explain[Explain which probes and data sources when uses for the target]' \
     '-no-header[Omit table column headers]' \
     '-json[Output structured JSON]' \

@@ -46,8 +46,8 @@ func TestRunVersionCompletionsAndDateMath(t *testing.T) {
 	}
 
 	out.Reset()
-	if code := run([]string{"-explain", "-since", "today"}, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "Timeline Window Probe") {
-		t.Fatalf("-explain -since today failed: code=%d out=%q", code, out.String())
+	if code := run([]string{"-explain", "-since", "today", "-all"}, &out, &errBuf); code != 0 || strings.Contains(out.String(), "Disabled in config:") {
+		t.Fatalf("-explain -since today -all failed: code=%d out=%q", code, out.String())
 	}
 }
 

@@ -17,7 +17,7 @@ import (
 	"github.com/msjurset/when/internal/probe"
 )
 
-var version = "0.7.0"
+var version = "0.7.1"
 
 var reNegDateOffset = regexp.MustCompile(`^-\d+(mo|[dwhmsy])$`)
 
@@ -45,6 +45,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	forceFlag := fs.Bool("force", false, "Overwrite existing config file when used with -init-config")
 	sinceFlag := fs.String("since", "", "Show timeline of local activity since window (today, yesterday, 2h, 7d, YYYY-MM-DD)")
 	onlyFlag := fs.String("only", "", "Comma-separated source filter for -since (see `when -explain -since today` for all 24 sources)")
+	allFlag := fs.Bool("all", false, "Enable all 24 -since sources regardless of config toggles")
 	explainFlag := fs.Bool("explain", false, "Explain which probes and data sources `when` uses for the target without running them")
 	noHeader := fs.Bool("no-header", false, "Omit table column headers")
 	jsonOut := fs.Bool("json", false, "Output structured JSON")
@@ -109,7 +110,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return 1
 		}
 		sources := cfg.Since
-		if *onlyFlag != "" {
+		overrideNote := *onlyFlag
+		if *allFlag {
+			sources = config.AllEnabled()
+			overrideNote = "all"
+		} else if *onlyFlag != "" {
 			filtered, fErr := config.ApplyOnlyFilter(*onlyFlag)
 			if fErr != nil {
 				fmt.Fprintf(stderr, "when: %v\n", fErr)
@@ -118,7 +123,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			sources = filtered
 		}
 		if *explainFlag {
-			plan, pErr := probe.ExplainSince(*sinceFlag, cfg.ConfigPath, sources, cfg.MaxPerSrc, *onlyFlag)
+			plan, pErr := probe.ExplainSince(*sinceFlag, cfg.ConfigPath, sources, cfg.MaxPerSrc, overrideNote)
 			if pErr != nil {
 				fmt.Fprintf(stderr, "when: %v\n", pErr)
 				return 2
