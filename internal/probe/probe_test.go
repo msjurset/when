@@ -113,7 +113,7 @@ func TestHistoryAndBrewProbes(t *testing.T) {
 	}
 
 	brewEntries := probeBrewFormula(now, "demo", []string{cellar})
-	if len(brewEntries) != 1 || brewEntries[0].Label != "demo 1.2.3" {
+	if len(brewEntries) != 1 || brewEntries[0].Label != "installed" || !strings.Contains(brewEntries[0].Detail, "demo 1.2.3") {
 		t.Fatalf("unexpected brew entries: %+v", brewEntries)
 	}
 
@@ -127,7 +127,7 @@ func TestHistoryAndBrewProbes(t *testing.T) {
 	}
 	foundBrew := false
 	for _, e := range res.Entries {
-		if e.Tag == "brew" && e.Label == "demo 1.2.3" {
+		if e.Tag == "brew" && e.Detail == "demo 1.2.3" {
 			foundBrew = true
 		}
 	}

@@ -23,8 +23,13 @@ func TestRunVersionCompletionsAndDateMath(t *testing.T) {
 	}
 
 	out.Reset()
-	if code := run([]string{"-14d"}, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "[date]") {
+	if code := run([]string{"-14d"}, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "SOURCE") || !strings.Contains(out.String(), "date") {
 		t.Fatalf("negative date offset -14d failed: code=%d out=%q err=%q", code, out.String(), errBuf.String())
+	}
+
+	out.Reset()
+	if code := run([]string{"-no-header", "-14d"}, &out, &errBuf); code != 0 || strings.Contains(out.String(), "SOURCE") {
+		t.Fatalf("-no-header failed: code=%d out=%q", code, out.String())
 	}
 
 	out.Reset()

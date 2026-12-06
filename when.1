@@ -1,4 +1,4 @@
-.TH WHEN 1 "December 2026" "when 0.1.0" "User Commands"
+.TH WHEN 1 "December 2026" "when 0.2.0" "User Commands"
 .SH NAME
 when \- local timeline, timestamp, schedule, and expiration inspector
 .SH SYNOPSIS
@@ -56,6 +56,9 @@ macOS \fI/Applications\fR Spotlight metadata (date added & last opened).
 Show a unified timeline of Homebrew updates, git commits in CWD, and files
 modified in CWD since \fIwindow\fR (\fBtoday\fR, \fByesterday\fR, \fB2h\fR,
 \fB7d\fR, \fB2w\fR, or \fBYYYY-MM-DD\fR).
+.TP
+.B \-no\-header
+Omit table column headers (\fBSOURCE\fR, \fBEVENT\fR, \fBWHEN\fR, \fBAGE\fR, \fBDETAILS\fR).
 .TP
 .B \-json
 Output structured JSON.

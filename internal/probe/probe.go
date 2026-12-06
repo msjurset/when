@@ -316,7 +316,7 @@ func probeFileAndGit(ctx context.Context, now time.Time, target, cwd string) []E
 		Label:    "modified",
 		Time:     &mod,
 		Relative: FormatRelative(now, mod),
-		Detail:   fmt.Sprintf("%s  (%s)", mod.Format("2006-01-02 15:04:05 MST"), target),
+		Detail:   target,
 	})
 
 	if birth, ok := fileBirthTime(info); ok {
@@ -325,7 +325,7 @@ func probeFileAndGit(ctx context.Context, now time.Time, target, cwd string) []E
 			Label:    "created",
 			Time:     &birth,
 			Relative: FormatRelative(now, birth),
-			Detail:   birth.Format("2006-01-02 15:04:05 MST"),
+			Detail:   target,
 		})
 	}
 
@@ -415,14 +415,14 @@ func formatCertEntries(now time.Time, cert *x509.Certificate) []Entry {
 			Label:    "expires",
 			Time:     &notAfter,
 			Relative: FormatRelative(now, notAfter),
-			Detail:   fmt.Sprintf("%s  [%s] CN=%s", notAfter.Format("2006-01-02 15:04:05 MST"), status, subject),
+			Detail:   fmt.Sprintf("[%s] CN=%s", status, subject),
 		},
 		{
 			Tag:      "cert",
 			Label:    "issued",
 			Time:     &notBefore,
 			Relative: FormatRelative(now, notBefore),
-			Detail:   fmt.Sprintf("%s  Issuer=%s", notBefore.Format("2006-01-02 15:04:05 MST"), cert.Issuer.CommonName),
+			Detail:   fmt.Sprintf("Issuer=%s", cert.Issuer.CommonName),
 		},
 	}
 }
@@ -466,7 +466,7 @@ func parseGitLogLine(now time.Time, label, line string) (Entry, bool) {
 		Label:    label,
 		Time:     &t,
 		Relative: FormatRelative(now, t),
-		Detail:   fmt.Sprintf("%s  %s — %s", t.Format("2006-01-02 15:04:05"), parts[1], parts[2]),
+		Detail:   fmt.Sprintf("%s — %s", parts[1], parts[2]),
 	}, true
 }
 
@@ -510,10 +510,10 @@ func probeBrewFormula(now time.Time, target string, cellarDirs []string) []Entry
 			ts := latestTime
 			return []Entry{{
 				Tag:      "brew",
-				Label:    target + " " + latestVer,
+				Label:    "installed",
 				Time:     &ts,
 				Relative: FormatRelative(now, ts),
-				Detail:   fmt.Sprintf("%s  (%s)", ts.Format("2006-01-02 15:04:05 MST"), filepath.Join(pkgDir, latestVer)),
+				Detail:   fmt.Sprintf("%s %s (%s)", target, latestVer, filepath.Join(pkgDir, latestVer)),
 			}}
 		}
 	}
@@ -559,10 +559,10 @@ func probeBrewSince(now, cutoff time.Time, cellarDirs []string) []Entry {
 				ts := latestTime
 				entries = append(entries, Entry{
 					Tag:      "brew",
-					Label:    pkg.Name() + " " + latestVer,
+					Label:    "installed",
 					Time:     &ts,
 					Relative: FormatRelative(now, ts),
-					Detail:   ts.Format("2006-01-02 15:04:05"),
+					Detail:   pkg.Name() + " " + latestVer,
 				})
 			}
 		}
@@ -658,7 +658,7 @@ func probeHistory(now time.Time, target, histPath string) []Entry {
 			Label:    fmt.Sprintf("last (%d runs)", count),
 			Time:     &last.ts,
 			Relative: FormatRelative(now, last.ts),
-			Detail:   fmt.Sprintf("%s  %s", last.ts.Format("2006-01-02 15:04:05"), truncate(last.cmd, 72)),
+			Detail:   truncate(last.cmd, 72),
 		},
 	}
 	if count > 1 {
@@ -667,7 +667,7 @@ func probeHistory(now time.Time, target, histPath string) []Entry {
 			Label:    "first",
 			Time:     &first.ts,
 			Relative: FormatRelative(now, first.ts),
-			Detail:   fmt.Sprintf("%s  %s", first.ts.Format("2006-01-02 15:04:05"), truncate(first.cmd, 72)),
+			Detail:   truncate(first.cmd, 72),
 		})
 	}
 	return entries
@@ -751,10 +751,10 @@ func probePID(ctx context.Context, now time.Time, pid string) []Entry {
 	}
 	return []Entry{{
 		Tag:      "proc",
-		Label:    "pid " + pid,
+		Label:    "started",
 		Time:     &t,
 		Relative: FormatRelative(now, t),
-		Detail:   fmt.Sprintf("started %s  (%s)", t.Format("2006-01-02 15:04:05 MST"), comm),
+		Detail:   fmt.Sprintf("pid %s (%s)", pid, comm),
 	}}
 }
 
@@ -908,7 +908,7 @@ func probeMacApp(ctx context.Context, now time.Time, target string) []Entry {
 			Label:    label,
 			Time:     &local,
 			Relative: FormatRelative(now, local),
-			Detail:   fmt.Sprintf("%s  (%s)", local.Format("2006-01-02 15:04:05 MST"), filepath.Base(appPath)),
+			Detail:   filepath.Base(appPath),
 		})
 	}
 	return result
@@ -932,7 +932,7 @@ func probeBoot(ctx context.Context, now time.Time) []Entry {
 						Label:    "last boot",
 						Time:     &t,
 						Relative: FormatRelative(now, t),
-						Detail:   fmt.Sprintf("%s  (up %s)", t.Format("Mon 2006-01-02 15:04:05 MST"), strings.TrimSuffix(FormatRelative(now, t), " ago")),
+						Detail:   fmt.Sprintf("up %s", strings.TrimSuffix(FormatRelative(now, t), " ago")),
 					}}
 				}
 			}
@@ -1013,7 +1013,7 @@ func probeBackup(ctx context.Context, now time.Time) []Entry {
 			Label:    "Time Machine",
 			Time:     &t,
 			Relative: FormatRelative(now, t),
-			Detail:   fmt.Sprintf("%s  (%s)", t.Format("2006-01-02 15:04:05 MST"), path),
+			Detail:   path,
 		}}
 	}
 	return []Entry{{
@@ -1069,10 +1069,10 @@ func probeFilesSince(now, cutoff time.Time, cwd string) []Entry {
 			}
 			entries = append(entries, Entry{
 				Tag:      "file",
-				Label:    display,
+				Label:    "modified",
 				Time:     &mod,
 				Relative: FormatRelative(now, mod),
-				Detail:   mod.Format("2006-01-02 15:04:05"),
+				Detail:   display,
 			})
 		}
 		if len(entries) >= 20 {

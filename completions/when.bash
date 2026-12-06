@@ -3,7 +3,7 @@ _when() {
   COMPREPLY=()
   cur="${COMP_WORDS[COMP_CWORD]}"
   prev="${COMP_WORDS[COMP_CWORD-1]}"
-  opts="-since -json -v -completion -version -help"
+  opts="-since -no-header -json -v -completion -version -help"
 
   case "$prev" in
     -completion)

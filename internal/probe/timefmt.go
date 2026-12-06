@@ -116,13 +116,13 @@ func formatTimestampEntries(now, t time.Time, kind string) []Entry {
 			Label:    "local",
 			Time:     &local,
 			Relative: FormatRelative(now, local),
-			Detail:   fmt.Sprintf("%s (%s)", local.Format("Mon 2006-01-02 15:04:05 MST"), kind),
+			Detail:   kind,
 		},
 		{
 			Tag:    "time",
 			Label:  "utc",
 			Time:   &utc,
-			Detail: fmt.Sprintf("%s  (epoch %d)", utc.Format(time.RFC3339), t.Unix()),
+			Detail: fmt.Sprintf("epoch %d", t.Unix()),
 		},
 	}
 }
@@ -180,13 +180,13 @@ func probeDateMath(now time.Time, target string) []Entry {
 			Label:    target,
 			Time:     &result,
 			Relative: FormatRelative(now, result),
-			Detail:   result.Format("Mon 2006-01-02 15:04:05 MST"),
+			Detail:   result.Format("Monday"),
 		},
 		{
 			Tag:    "date",
 			Label:  "utc",
 			Time:   &utc,
-			Detail: fmt.Sprintf("%s  (epoch %d)", utc.Format(time.RFC3339), result.Unix()),
+			Detail: fmt.Sprintf("epoch %d", result.Unix()),
 		},
 	}
 }
@@ -222,7 +222,7 @@ func probeTimezone(now time.Time, target string) []Entry {
 			Tag:    "tz",
 			Label:  iana,
 			Time:   &t,
-			Detail: fmt.Sprintf("%s  (%s)", t.Format("Mon 2006-01-02 15:04:05 MST"), diffStr),
+			Detail: diffStr,
 		},
 	}
 }

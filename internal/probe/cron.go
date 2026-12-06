@@ -196,7 +196,7 @@ func probeCron(now time.Time, target string) []Entry {
 			Label:    fmt.Sprintf("next #%d", i+1),
 			Time:     &ts,
 			Relative: FormatRelative(now, ts),
-			Detail:   ts.Format("Mon 2006-01-02 15:04 MST"),
+			Detail:   strings.TrimSpace(target),
 		})
 	}
 	return entries

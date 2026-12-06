@@ -31,6 +31,7 @@ _when() {
     '(- *)-help[Show help]' \
     '(- *)-completion[Print shell completion script]:shell:(zsh bash)' \
     '-since[Show timeline of updates, commits, and file changes since window]:window:(today yesterday 1h 2h 24h 7d 2w)' \
+    '-no-header[Omit table column headers]' \
     '-json[Output structured JSON]' \
     '-v[Show elapsed probe timing]' \
     '*: :->args'
@@ -53,7 +54,7 @@ const bashCompletion = `_when() {
   COMPREPLY=()
   cur="${COMP_WORDS[COMP_CWORD]}"
   prev="${COMP_WORDS[COMP_CWORD-1]}"
-  opts="-since -json -v -completion -version -help"
+  opts="-since -no-header -json -v -completion -version -help"
 
   case "$prev" in
     -completion)

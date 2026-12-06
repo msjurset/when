@@ -10,6 +10,7 @@ _when() {
     '(- *)-help[Show help]' \
     '(- *)-completion[Print shell completion script]:shell:(zsh bash)' \
     '-since[Show timeline of updates, commits, and file changes since window]:window:(today yesterday 1h 2h 24h 7d 2w)' \
+    '-no-header[Omit table column headers]' \
     '-json[Output structured JSON]' \
     '-v[Show elapsed probe timing]' \
     '*: :->args'

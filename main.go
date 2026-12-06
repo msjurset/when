@@ -16,7 +16,7 @@ import (
 	"github.com/msjurset/when/internal/probe"
 )
 
-var version = "0.1.0"
+var version = "0.2.0"
 
 var reNegDateOffset = regexp.MustCompile(`^-\d+(mo|[dwhmsy])$`)
 
@@ -40,6 +40,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 
 	sinceFlag := fs.String("since", "", "Show timeline of Homebrew updates, git commits, and CWD file changes since window (today, yesterday, 2h, 7d, YYYY-MM-DD)")
+	noHeader := fs.Bool("no-header", false, "Omit table column headers")
 	jsonOut := fs.Bool("json", false, "Output structured JSON")
 	verbose := fs.Bool("v", false, "Show elapsed probe timing")
 	compShell := fs.String("completion", "", "Print shell completion script (zsh or bash)")
@@ -92,7 +93,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if *jsonOut {
 			return writeJSON(stdout, res)
 		}
-		renderResult(stdout, res, color, *verbose, false)
+		renderResult(stdout, res, color, *verbose, false, !*noHeader)
 		return 0
 	}
 
@@ -122,7 +123,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if i > 0 {
 			fmt.Fprintln(stdout)
 		}
-		renderResult(stdout, res, color, *verbose, len(targets) > 1)
+		renderResult(stdout, res, color, *verbose, len(targets) > 1, !*noHeader)
 	}
 
 	if *jsonOut {
@@ -134,7 +135,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return exitCode
 }
 
-func renderResult(w io.Writer, res probe.Result, color, verbose, showHeader bool) {
+func renderResult(w io.Writer, res probe.Result, color, verbose, showHeader, showColHeaders bool) {
 	if showHeader {
 		fmt.Fprintf(w, "%s=== %s ===%s\n", ansi(color, "1"), res.Target, ansi(color, "0"))
 	}
@@ -142,24 +143,85 @@ func renderResult(w io.Writer, res probe.Result, color, verbose, showHeader bool
 		fmt.Fprintf(w, "No timestamp or schedule information found for %q.\n", res.Target)
 		return
 	}
+
+	type row struct {
+		source string
+		event  string
+		when   string
+		age    string
+		detail string
+		col    string
+	}
+
+	rows := make([]row, 0, len(res.Entries))
+	wSource, wEvent, wWhen, wAge := len("SOURCE"), len("EVENT"), len("WHEN"), len("AGE")
+	hasAge := false
+
 	for _, e := range res.Entries {
-		tag := fmt.Sprintf("[%s]", e.Tag)
-		tagCol := tagColor(e.Tag)
-		relPart := ""
-		if e.Relative != "" {
-			relPart = fmt.Sprintf("  %s(%s)%s", ansi(color, "33"), e.Relative, ansi(color, "0"))
+		whenStr := "-"
+		if e.Time != nil {
+			whenStr = e.Time.Format("2006-01-02 15:04:05 MST")
 		}
-		if e.Label != "" {
-			fmt.Fprintf(w, "%s%-10s%s %s%-16s%s %s%s\n",
-				ansi(color, tagCol), tag, ansi(color, "0"),
-				ansi(color, "1"), e.Label, ansi(color, "0"),
-				e.Detail, relPart)
+		r := row{
+			source: e.Tag,
+			event:  e.Label,
+			when:   whenStr,
+			age:    e.Relative,
+			detail: e.Detail,
+			col:    tagColor(e.Tag),
+		}
+		if r.event == "" {
+			r.event = "-"
+		}
+		if r.age != "" {
+			hasAge = true
+		}
+		if len(r.source) > wSource {
+			wSource = len(r.source)
+		}
+		if len(r.event) > wEvent {
+			wEvent = len(r.event)
+		}
+		if len(r.when) > wWhen {
+			wWhen = len(r.when)
+		}
+		if len(r.age) > wAge {
+			wAge = len(r.age)
+		}
+		rows = append(rows, r)
+	}
+
+	if showColHeaders {
+		if hasAge {
+			fmt.Fprintf(w, "%s%-*s  %-*s  %-*s  %-*s  %s%s\n",
+				ansi(color, "2;4"), wSource, "SOURCE", wEvent, "EVENT", wWhen, "WHEN", wAge, "AGE", "DETAILS", ansi(color, "0"))
 		} else {
-			fmt.Fprintf(w, "%s%-10s%s %s%s\n",
-				ansi(color, tagCol), tag, ansi(color, "0"),
-				e.Detail, relPart)
+			fmt.Fprintf(w, "%s%-*s  %-*s  %-*s  %s%s\n",
+				ansi(color, "2;4"), wSource, "SOURCE", wEvent, "EVENT", wWhen, "WHEN", "DETAILS", ansi(color, "0"))
 		}
 	}
+
+	for _, r := range rows {
+		if hasAge {
+			ageText := r.age
+			if ageText == "" {
+				ageText = "-"
+			}
+			fmt.Fprintf(w, "%s%-*s%s  %s%-*s%s  %-*s  %s%-*s%s  %s\n",
+				ansi(color, r.col), wSource, r.source, ansi(color, "0"),
+				ansi(color, "1"), wEvent, r.event, ansi(color, "0"),
+				wWhen, r.when,
+				ansi(color, "33"), wAge, ageText, ansi(color, "0"),
+				r.detail)
+		} else {
+			fmt.Fprintf(w, "%s%-*s%s  %s%-*s%s  %-*s  %s\n",
+				ansi(color, r.col), wSource, r.source, ansi(color, "0"),
+				ansi(color, "1"), wEvent, r.event, ansi(color, "0"),
+				wWhen, r.when,
+				r.detail)
+		}
+	}
+
 	if verbose {
 		fmt.Fprintf(w, "%s[%.2fms]%s\n", ansi(color, "2"), res.ElapsedMs, ansi(color, "0"))
 	}
