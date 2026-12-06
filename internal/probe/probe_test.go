@@ -170,3 +170,19 @@ SHELL=/bin/zsh
 		t.Errorf("unexpected job[1]: %+v", jobs[1])
 	}
 }
+
+func TestFormatPmsetDetail(t *testing.T) {
+	sleepRaw := "Sleep               \tEntering Sleep state due to 'Clamshell Sleep':TCPKeepAlive=active Using Batt (Charge:92%) 1514 secs"
+	gotSleep := formatPmsetDetail("sleep", sleepRaw)
+	wantSleep := "Clamshell Sleep · Battery 92% · slept 25m 14s"
+	if gotSleep != wantSleep {
+		t.Errorf("sleep detail = %q, want %q", gotSleep, wantSleep)
+	}
+
+	wakeRaw := "Wake                \tWake from Deep Idle [CDNVA] : due to smc.sysState.Wake(0x70070000) lid SMC.OutboxNotEmpty/HID Activity Using AC (Charge:100%)"
+	gotWake := formatPmsetDetail("wake", wakeRaw)
+	wantWake := "Wake from Deep Idle (lid / HID Activity) · AC 100%"
+	if gotWake != wantWake {
+		t.Errorf("wake detail = %q, want %q", gotWake, wantWake)
+	}
+}

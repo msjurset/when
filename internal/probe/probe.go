@@ -1165,6 +1165,13 @@ func bootSystemDetails(ctx context.Context) string {
 	return strings.Join(parts, " · ")
 }
 
+var (
+	rePmsetSleepReason = regexp.MustCompile(`due to '([^']+)'`)
+	rePmsetWakeDue     = regexp.MustCompile(`due to\s+(.+?)\s+Using\s+`)
+	rePmsetPower       = regexp.MustCompile(`Using\s+(AC|BATT|Batt)\s*\(Charge:(\d+%)\)`)
+	rePmsetSecs        = regexp.MustCompile(`\b(\d+)\s+secs\b`)
+)
+
 func probeWakeSleep(ctx context.Context, now time.Time, mode string) []Entry {
 	if runtime.GOOS != "darwin" {
 		return nil
@@ -1175,16 +1182,21 @@ func probeWakeSleep(ctx context.Context, now time.Time, mode string) []Entry {
 	if err != nil {
 		return nil
 	}
-	keyword := "Wake "
-	if mode == "sleep" {
-		keyword = "Entering Sleep"
-	}
 	lines := strings.Split(string(out), "\n")
 	var matches []Entry
-	for i := len(lines) - 1; i >= 0 && len(matches) < 3; i-- {
+	for i := len(lines) - 1; i >= 0 && len(matches) < 5; i-- {
 		line := lines[i]
-		if !strings.Contains(line, keyword) {
-			continue
+		if mode == "sleep" {
+			if !strings.Contains(line, "Entering Sleep") {
+				continue
+			}
+		} else {
+			if !(strings.Contains(line, "Wake from") || strings.Contains(line, "FullWake")) {
+				continue
+			}
+			if strings.Contains(line, "DarkWake ") && !strings.Contains(line, "FullWake") {
+				continue
+			}
 		}
 		if len(line) < 25 {
 			continue
@@ -1199,10 +1211,87 @@ func probeWakeSleep(ctx context.Context, now time.Time, mode string) []Entry {
 			Label:    mode,
 			Time:     &local,
 			Relative: FormatRelative(now, local),
-			Detail:   truncate(strings.TrimSpace(line[25:]), 72),
+			Detail:   formatPmsetDetail(mode, strings.TrimSpace(line[25:])),
 		})
 	}
 	return matches
+}
+
+func formatPmsetDetail(mode, raw string) string {
+	var parts []string
+
+	if mode == "sleep" {
+		if m := rePmsetSleepReason.FindStringSubmatch(raw); len(m) == 2 {
+			parts = append(parts, m[1])
+		} else {
+			parts = append(parts, "Sleep")
+		}
+	} else {
+		reason := ""
+		if m := rePmsetWakeDue.FindStringSubmatch(raw); len(m) == 2 {
+			r := strings.TrimSpace(m[1])
+			// Strip noisy low-level SMC hex tokens while keeping human triggers like lid / HID Activity / UserActivity
+			if slash := strings.LastIndexByte(r, '/'); slash >= 0 && slash+1 < len(r) {
+				tail := strings.TrimSpace(r[slash+1:])
+				if strings.Contains(strings.ToLower(r[:slash]), "lid") {
+					r = "lid / " + tail
+				} else {
+					r = tail
+				}
+			}
+			reason = r
+		}
+		kind := "Wake"
+		if strings.Contains(raw, "FullWake") {
+			kind = "Full wake"
+		} else if strings.Contains(raw, "Deep Idle") {
+			kind = "Wake from Deep Idle"
+		}
+		if reason != "" {
+			parts = append(parts, fmt.Sprintf("%s (%s)", kind, reason))
+		} else {
+			parts = append(parts, kind)
+		}
+	}
+
+	if m := rePmsetPower.FindStringSubmatch(raw); len(m) == 3 {
+		src := "AC"
+		if strings.EqualFold(m[1], "batt") {
+			src = "Battery"
+		}
+		parts = append(parts, fmt.Sprintf("%s %s", src, m[2]))
+	}
+
+	if mode == "sleep" {
+		if m := rePmsetSecs.FindStringSubmatch(raw); len(m) == 2 {
+			if sec, err := strconv.Atoi(m[1]); err == nil && sec > 0 {
+				d := time.Duration(sec) * time.Second
+				parts = append(parts, "slept "+formatShortDuration(d))
+			}
+		}
+	}
+
+	return strings.Join(parts, " · ")
+}
+
+func formatShortDuration(d time.Duration) string {
+	if d < time.Minute {
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	}
+	if d < time.Hour {
+		m := int(d.Minutes())
+		s := int(d.Seconds()) % 60
+		if s > 0 {
+			return fmt.Sprintf("%dm %ds", m, s)
+		}
+		return fmt.Sprintf("%dm", m)
+	}
+	h := int(d.Hours())
+	m := int(d.Minutes()) % 60
+	if m > 0 {
+		return fmt.Sprintf("%dh %dm", h, m)
+	}
+	return fmt.Sprintf("%dh", h)
 }
 
 func probeBackup(ctx context.Context, now time.Time) []Entry {
