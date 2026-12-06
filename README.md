@@ -39,11 +39,31 @@ make install
 - **System Events & macOS Apps**: `when boot`, `when wake`, `when sleep`, `when backup`, `when Ghostty`.
 - **Pipe-Aware**: Pipe targets on stdin (`printf "node\nuv\n" | when`).
 
+## Configuration (`~/.config/when/config.toml`)
+
+`when` works out of the box with zero configuration. To customize which sources run during `when -since <window>`, generate the default config:
+
+```sh
+when -init-config
+```
+
+- **Enabled by default (high-signal)**: `brew`, `git` (CWD or 1-level child repos), `files` (CWD), `downloads` (`~/Downloads`), `history` (Zsh summary), `apps` (`/Applications`), `system` (boot), `backup` (Time Machine).
+- **Disabled by default (opt-in)**: `desktop`, `wake`, `launchd`, `brew_casks`, `ssh`, `dotfiles`.
+- Query any source on demand without editing config using `-only`:
+  ```sh
+  when -since today -only brew,git
+  when -since 7d -only dotfiles,wake
+  ```
+
 ## Flags
 
 | Flag | Description |
 |------|-------------|
+| `-config <path>` | Path to config file (default `~/.config/when/config.toml`) |
+| `-init-config` | Create default config file at `~/.config/when/config.toml` |
+| `-force` | Overwrite existing config file when used with `-init-config` |
 | `-since <window>` | Timeline since `today`, `yesterday`, `2h`, `7d`, `2w`, or `YYYY-MM-DD` |
+| `-only <sources>` | Comma-separated source override for `-since` |
 | `-no-header` | Omit table column headers |
 | `-json` | Output structured JSON |
 | `-v` | Show elapsed probe timing |

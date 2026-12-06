@@ -9,7 +9,11 @@ _when() {
     '(- *)-h[Show help]' \
     '(- *)-help[Show help]' \
     '(- *)-completion[Print shell completion script]:shell:(zsh bash)' \
-    '-since[Show timeline of updates, commits, and file changes since window]:window:(today yesterday 1h 2h 24h 7d 2w)' \
+    '-config[Path to config file]:file:_files' \
+    '-init-config[Create default config file at ~/.config/when/config.toml]' \
+    '-force[Overwrite existing config file when used with -init-config]' \
+    '-since[Show timeline of local activity since window]:window:(today yesterday 1h 2h 24h 7d 2w)' \
+    '-only[Comma-separated source filter for -since]:sources:(brew git files downloads history apps system backup desktop wake launchd brew_casks ssh dotfiles)' \
     '-no-header[Omit table column headers]' \
     '-json[Output structured JSON]' \
     '-v[Show elapsed probe timing]' \

@@ -13,10 +13,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/msjurset/when/internal/config"
 	"github.com/msjurset/when/internal/probe"
 )
 
-var version = "0.4.1"
+var version = "0.5.0"
 
 var reNegDateOffset = regexp.MustCompile(`^-\d+(mo|[dwhmsy])$`)
 
@@ -39,7 +40,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("when", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
-	sinceFlag := fs.String("since", "", "Show timeline of Homebrew updates, git commits, and CWD file changes since window (today, yesterday, 2h, 7d, YYYY-MM-DD)")
+	configPath := fs.String("config", "", "Path to config file (default ~/.config/when/config.toml)")
+	initConfig := fs.Bool("init-config", false, "Create default config file at ~/.config/when/config.toml")
+	forceFlag := fs.Bool("force", false, "Overwrite existing config file when used with -init-config")
+	sinceFlag := fs.String("since", "", "Show timeline of local activity since window (today, yesterday, 2h, 7d, YYYY-MM-DD)")
+	onlyFlag := fs.String("only", "", "Comma-separated source filter for -since (brew,git,files,downloads,history,apps,system,backup,desktop,wake,launchd,brew_casks,ssh,dotfiles)")
 	noHeader := fs.Bool("no-header", false, "Omit table column headers")
 	jsonOut := fs.Bool("json", false, "Output structured JSON")
 	verbose := fs.Bool("v", false, "Show elapsed probe timing")
@@ -77,6 +82,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return printCompletion(*compShell, stdout, stderr)
 	}
 
+	if *initConfig {
+		p, err := config.WriteDefault(*configPath, *forceFlag)
+		if err != nil {
+			fmt.Fprintf(stderr, "when: %v\n", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "Created config at %s\n", p)
+		return 0
+	}
+
 	color := false
 	termW := 0
 	if f, ok := stdout.(*os.File); ok {
@@ -87,8 +102,25 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if *sinceFlag != "" {
+		cfg, err := config.Load(*configPath)
+		if err != nil {
+			fmt.Fprintf(stderr, "when: %v\n", err)
+			return 1
+		}
+		sources := cfg.Since
+		if *onlyFlag != "" {
+			filtered, fErr := config.ApplyOnlyFilter(*onlyFlag)
+			if fErr != nil {
+				fmt.Fprintf(stderr, "when: %v\n", fErr)
+				return 2
+			}
+			sources = filtered
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		res, err := probe.RunSince(ctx, *sinceFlag, probe.Options{})
+		res, err := probe.RunSince(ctx, *sinceFlag, probe.Options{
+			Sources:   &sources,
+			MaxPerSrc: cfg.MaxPerSrc,
+		})
 		cancel()
 		if err != nil {
 			fmt.Fprintf(stderr, "when: %v\n", err)
@@ -305,18 +337,16 @@ func isTTYFile(f *os.File) bool {
 
 func tagColor(tag string) string {
 	switch tag {
-	case "brew":
+	case "brew", "cask":
 		return "32"
 	case "git":
 		return "35"
-	case "history":
+	case "history", "download", "desktop", "dotfile":
 		return "36"
-	case "cron", "launchd":
+	case "cron", "launchd", "http":
 		return "34"
-	case "cert", "domain":
+	case "cert", "domain", "ssh":
 		return "31"
-	case "http":
-		return "34"
 	case "proc", "system", "backup":
 		return "33"
 	default:

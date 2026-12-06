@@ -192,74 +192,7 @@ func Run(ctx context.Context, target string, opts Options) Result {
 	return res
 }
 
-// RunSince collects a cross-cutting timeline of changes since a cutoff window
-// (Homebrew formulae updated, git commits in CWD, files modified in CWD).
-func RunSince(ctx context.Context, sinceSpec string, opts Options) (Result, error) {
-	start := time.Now()
-	now := opts.Now
-	if now.IsZero() {
-		now = start
-	}
-	if opts.CWD == "" {
-		opts.CWD, _ = os.Getwd()
-	}
-	if len(opts.CellarDirs) == 0 {
-		opts.CellarDirs = defaultCellarDirs()
-	}
-
-	cutoff, err := ParseSince(now, sinceSpec)
-	if err != nil {
-		return Result{}, err
-	}
-
-	res := Result{Target: "since " + sinceSpec}
-	var (
-		wg sync.WaitGroup
-		mu sync.Mutex
-	)
-	add := func(entries []Entry) {
-		if len(entries) == 0 {
-			return
-		}
-		mu.Lock()
-		res.Entries = append(res.Entries, entries...)
-		mu.Unlock()
-	}
-
-	// 1. Homebrew formulae updated since cutoff
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		add(probeBrewSince(now, cutoff, opts.CellarDirs))
-	}()
-
-	// 2. Git commits in CWD since cutoff
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		add(probeGitSince(ctx, now, cutoff, opts.CWD))
-	}()
-
-	// 3. Files modified in CWD since cutoff (top-level + 1 level deep, bounded)
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		add(probeFilesSince(now, cutoff, opts.CWD))
-	}()
-
-	wg.Wait()
-
-	sort.SliceStable(res.Entries, func(i, j int) bool {
-		ti, tj := res.Entries[i].Time, res.Entries[j].Time
-		if ti != nil && tj != nil && !ti.Equal(*tj) {
-			return ti.After(*tj)
-		}
-		return tagOrder(res.Entries[i].Tag) < tagOrder(res.Entries[j].Tag)
-	})
-
-	res.ElapsedMs = float64(time.Since(start).Microseconds()) / 1000.0
-	return res, nil
-}
+// RunSince is implemented in since.go.
 
 func tagOrder(tag string) int {
 	switch tag {
@@ -1300,42 +1233,6 @@ func probeGitSince(ctx context.Context, now, cutoff time.Time, cwd string) []Ent
 		}
 		if e, ok := parseGitLogLine(now, "commit", line); ok {
 			entries = append(entries, e)
-		}
-	}
-	return entries
-}
-
-func probeFilesSince(now, cutoff time.Time, cwd string) []Entry {
-	list, err := os.ReadDir(cwd)
-	if err != nil {
-		return nil
-	}
-	var entries []Entry
-	for _, e := range list {
-		name := e.Name()
-		if strings.HasPrefix(name, ".") {
-			continue
-		}
-		info, err := e.Info()
-		if err != nil {
-			continue
-		}
-		mod := info.ModTime()
-		if !mod.Before(cutoff) {
-			display := name
-			if e.IsDir() {
-				display += "/"
-			}
-			entries = append(entries, Entry{
-				Tag:      "file",
-				Label:    "modified",
-				Time:     &mod,
-				Relative: FormatRelative(now, mod),
-				Detail:   display,
-			})
-		}
-		if len(entries) >= 20 {
-			break
 		}
 	}
 	return entries

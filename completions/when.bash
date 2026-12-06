@@ -3,15 +3,23 @@ _when() {
   COMPREPLY=()
   cur="${COMP_WORDS[COMP_CWORD]}"
   prev="${COMP_WORDS[COMP_CWORD-1]}"
-  opts="-since -no-header -json -v -completion -version -help"
+  opts="-config -init-config -force -since -only -no-header -json -v -completion -version -help"
 
   case "$prev" in
     -completion)
       COMPREPLY=( $(compgen -W "zsh bash" -- "$cur") )
       return 0
       ;;
+    -config)
+      COMPREPLY=( $(compgen -f -- "$cur") )
+      return 0
+      ;;
     -since)
       COMPREPLY=( $(compgen -W "today yesterday 1h 2h 24h 7d 2w" -- "$cur") )
+      return 0
+      ;;
+    -only)
+      COMPREPLY=( $(compgen -W "brew git files downloads history apps system backup desktop wake launchd brew_casks ssh dotfiles" -- "$cur") )
       return 0
       ;;
   esac

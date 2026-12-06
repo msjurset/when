@@ -30,7 +30,11 @@ _when() {
     '(- *)-h[Show help]' \
     '(- *)-help[Show help]' \
     '(- *)-completion[Print shell completion script]:shell:(zsh bash)' \
-    '-since[Show timeline of updates, commits, and file changes since window]:window:(today yesterday 1h 2h 24h 7d 2w)' \
+    '-config[Path to config file]:file:_files' \
+    '-init-config[Create default config file at ~/.config/when/config.toml]' \
+    '-force[Overwrite existing config file when used with -init-config]' \
+    '-since[Show timeline of local activity since window]:window:(today yesterday 1h 2h 24h 7d 2w)' \
+    '-only[Comma-separated source filter for -since]:sources:(brew git files downloads history apps system backup desktop wake launchd brew_casks ssh dotfiles)' \
     '-no-header[Omit table column headers]' \
     '-json[Output structured JSON]' \
     '-v[Show elapsed probe timing]' \
@@ -54,15 +58,23 @@ const bashCompletion = `_when() {
   COMPREPLY=()
   cur="${COMP_WORDS[COMP_CWORD]}"
   prev="${COMP_WORDS[COMP_CWORD-1]}"
-  opts="-since -no-header -json -v -completion -version -help"
+  opts="-config -init-config -force -since -only -no-header -json -v -completion -version -help"
 
   case "$prev" in
     -completion)
       COMPREPLY=( $(compgen -W "zsh bash" -- "$cur") )
       return 0
       ;;
+    -config)
+      COMPREPLY=( $(compgen -f -- "$cur") )
+      return 0
+      ;;
     -since)
       COMPREPLY=( $(compgen -W "today yesterday 1h 2h 24h 7d 2w" -- "$cur") )
+      return 0
+      ;;
+    -only)
+      COMPREPLY=( $(compgen -W "brew git files downloads history apps system backup desktop wake launchd brew_casks ssh dotfiles" -- "$cur") )
       return 0
       ;;
   esac

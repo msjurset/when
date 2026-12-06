@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/msjurset/when/internal/config"
 )
 
 // Entry represents a single timestamped or scheduled fact returned by a probe.
@@ -28,6 +30,8 @@ type Result struct {
 type Options struct {
 	All         bool
 	Since       string
+	Sources     *config.SinceSources
+	MaxPerSrc   int
 	HistoryFile string
 	CellarDirs  []string
 	CWD         string

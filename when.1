@@ -1,4 +1,4 @@
-.TH WHEN 1 "December 2026" "when 0.4.1" "User Commands"
+.TH WHEN 1 "December 2026" "when 0.5.0" "User Commands"
 .SH NAME
 when \- local timeline, timestamp, schedule, and expiration inspector
 .SH SYNOPSIS
@@ -54,10 +54,26 @@ Supports \fBboot\fR, \fBwake\fR, \fBsleep\fR, \fBbackup\fR (Time Machine), and
 macOS \fI/Applications\fR Spotlight metadata (date added & last opened).
 .SH OPTIONS
 .TP
+.B \-config \fIpath\fR
+Path to config file (default \fI~/.config/when/config.toml\fR).
+.TP
+.B \-init\-config
+Create the default config file at \fI~/.config/when/config.toml\fR with
+high-signal \fB-since\fR sources enabled and lower-signal sources toggled off.
+.TP
+.B \-force
+Overwrite an existing config file when used with \fB\-init\-config\fR.
+.TP
 .B \-since \fIwindow\fR
-Show a unified timeline of Homebrew updates, git commits in CWD, and files
-modified in CWD since \fIwindow\fR (\fBtoday\fR, \fByesterday\fR, \fB2h\fR,
-\fB7d\fR, \fB2w\fR, or \fBYYYY-MM-DD\fR).
+Show a unified timeline of local activity since \fIwindow\fR (\fBtoday\fR,
+\fByesterday\fR, \fB2h\fR, \fB7d\fR, \fB2w\fR, or \fBYYYY-MM-DD\fR) using the
+sources enabled in \fI~/.config/when/config.toml\fR.
+.TP
+.B \-only \fIsources\fR
+Comma-separated override of \fB-since\fR sources (\fBbrew\fR, \fBgit\fR,
+\fBfiles\fR, \fBdownloads\fR, \fBhistory\fR, \fBapps\fR, \fBsystem\fR,
+\fBbackup\fR, \fBdesktop\fR, \fBwake\fR, \fBlaunchd\fR, \fBbrew_casks\fR,
+\fBssh\fR, \fBdotfiles\fR).
 .TP
 .B \-no\-header
 Omit table column headers (\fBSOURCE\fR, \fBEVENT\fR, \fBWHEN\fR, \fBAGE\fR, \fBDETAILS\fR).
