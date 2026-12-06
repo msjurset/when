@@ -19,7 +19,7 @@ _when() {
     args)
       [[ "$PREFIX" == -* ]] && return 0
       _alternative \
-        'keywords:when keyword:((boot:"Last system boot time and uptime" wake:"Recent macOS wake events" sleep:"Recent macOS sleep events" backup:"Last Time Machine backup" utc:"Current UTC time" tokyo:"Current time in Tokyo" london:"Current time in London"))' \
+        'keywords:when keyword:((cron:"Next run for all active crontab jobs" jobs:"Next run for all active crontab jobs" boot:"Last system boot time and uptime" wake:"Recent macOS wake events" sleep:"Recent macOS sleep events" backup:"Last Time Machine backup" utc:"Current UTC time" tokyo:"Current time in Tokyo" london:"Current time in London"))' \
         'files:file:_files'
       ;;
   esac

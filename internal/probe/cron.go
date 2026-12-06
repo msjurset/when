@@ -188,6 +188,11 @@ func probeCron(now time.Time, target string) []Entry {
 	if len(runs) == 0 {
 		return nil
 	}
+	trimmed := strings.TrimSpace(target)
+	detail := "schedule: " + trimmed
+	if expanded, isPreset := cronPresets[strings.ToLower(trimmed)]; isPreset {
+		detail = fmt.Sprintf("schedule: %s (%s)", trimmed, expanded)
+	}
 	entries := make([]Entry, 0, len(runs))
 	for i, r := range runs {
 		ts := r
@@ -196,8 +201,87 @@ func probeCron(now time.Time, target string) []Entry {
 			Label:    fmt.Sprintf("next #%d", i+1),
 			Time:     &ts,
 			Relative: FormatRelative(now, ts),
-			Detail:   strings.TrimSpace(target),
+			Detail:   detail,
 		})
 	}
 	return entries
+}
+
+// crontabJob represents a single parsed active line from `crontab -l`.
+type crontabJob struct {
+	Schedule string
+	Command  string
+	NextRun  time.Time
+}
+
+// parseCrontab parses the output of `crontab -l` and computes the next run for each active job.
+func parseCrontab(now time.Time, raw string) []crontabJob {
+	var jobs []crontabJob
+	for _, line := range strings.Split(raw, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		// Skip environment variable assignments like PATH=... or SHELL=...
+		if !strings.HasPrefix(trimmed, "@") {
+			if eq := strings.IndexByte(trimmed, '='); eq > 0 {
+				sp := strings.IndexAny(trimmed, " \t")
+				if sp < 0 || eq < sp {
+					continue
+				}
+			}
+		}
+
+		var expr, cmd string
+		if strings.HasPrefix(trimmed, "@") {
+			idx := strings.IndexAny(trimmed, " \t")
+			if idx < 0 {
+				continue
+			}
+			expr = trimmed[:idx]
+			cmd = strings.TrimSpace(trimmed[idx+1:])
+		} else {
+			// Extract first 5 whitespace-separated fields as schedule, rest as command
+			fields, rest := splitFirstNFields(trimmed, 5)
+			if len(fields) < 5 || rest == "" {
+				continue
+			}
+			expr = strings.Join(fields, " ")
+			cmd = rest
+		}
+
+		sched, ok := ParseCron(expr)
+		if !ok {
+			continue
+		}
+		runs := sched.NextN(now, 1)
+		if len(runs) == 0 {
+			continue
+		}
+		jobs = append(jobs, crontabJob{
+			Schedule: expr,
+			Command:  cmd,
+			NextRun:  runs[0],
+		})
+	}
+	return jobs
+}
+
+func splitFirstNFields(s string, n int) ([]string, string) {
+	var fields []string
+	i := 0
+	for len(fields) < n && i < len(s) {
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		if i >= len(s) {
+			break
+		}
+		start := i
+		for i < len(s) && s[i] != ' ' && s[i] != '\t' {
+			i++
+		}
+		fields = append(fields, s[start:i])
+	}
+	return fields, strings.TrimSpace(s[i:])
 }

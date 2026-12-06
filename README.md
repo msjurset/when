@@ -33,7 +33,7 @@ make install
 - **Timeline Window**: `when -since today`, `when -since 2h`, `when -since 7d` — unified chronological view of Homebrew packages upgraded, git commits in CWD, and files modified in CWD.
 - **Files, Directories & Git Refs**: `when README.md`, `when v0.2.0`, `when main` — filesystem created/modified dates plus git commit timestamps.
 - **Processes & Listening Ports**: `when :8080`, `when pid:1234`, `when postgres` — exact start time and uptime.
-- **Cron & LaunchAgents**: `when '0 9 * * 1-5'`, `when @daily`, `when com.example.job` — next 5 cron trigger times and LaunchAgent/Daemon schedules.
+- **Crontab Jobs, Cron Expressions & LaunchAgents**: `when cron` / `when jobs` lists all active `crontab -l` jobs sorted by next run with their actual commands; `when jrnl` matches specific crontab jobs; `when '0 9 * * 1-5'` / `when @monthly` calculates the next 5 fire times of any cron expression.
 - **Domains, HTTP & TLS Certificates**: `when github.com`, `when http://apple.com`, `when https://example.com`, `when cert.pem` — RDAP domain registration/update/expiration dates, TLS certificate issuance and expiry, and HTTP `Last-Modified`/`Expires` headers.
 - **Epochs, Date Math & World Clock**: `when 1795099839`, `when +90d`, `when -14d`, `when tokyo`, `when utc`, `when America/New_York`.
 - **System Events & macOS Apps**: `when boot`, `when wake`, `when sleep`, `when backup`, `when Ghostty`.

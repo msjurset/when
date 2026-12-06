@@ -150,3 +150,23 @@ func TestDomainHelpers(t *testing.T) {
 		t.Errorf("registrableDomain(sub.example.co.uk) = %q, want example.co.uk", got)
 	}
 }
+
+func TestParseCrontab(t *testing.T) {
+	now := time.Date(2026, 12, 5, 21, 0, 0, 0, time.UTC)
+	raw := `
+# comment line
+SHELL=/bin/zsh
+1 8 * * *	/usr/bin/backup-tool /src /dst
+@monthly /usr/local/bin/monthly-report
+`
+	jobs := parseCrontab(now, raw)
+	if len(jobs) != 2 {
+		t.Fatalf("got %d jobs, want 2", len(jobs))
+	}
+	if jobs[0].Schedule != "1 8 * * *" || jobs[0].Command != "/usr/bin/backup-tool /src /dst" {
+		t.Errorf("unexpected job[0]: %+v", jobs[0])
+	}
+	if jobs[1].Schedule != "@monthly" || jobs[1].Command != "/usr/local/bin/monthly-report" {
+		t.Errorf("unexpected job[1]: %+v", jobs[1])
+	}
+}

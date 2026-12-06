@@ -80,6 +80,10 @@ func Run(ctx context.Context, target string, opts Options) Result {
 		res.Entries = probeBackup(ctx, now)
 		res.ElapsedMs = float64(time.Since(start).Microseconds()) / 1000.0
 		return res
+	case "cron", "jobs", "crontab":
+		res.Entries = probeAllScheduledJobs(ctx, now)
+		res.ElapsedMs = float64(time.Since(start).Microseconds()) / 1000.0
+		return res
 	}
 
 	// Web / Domain / TLS URL probe (https://..., http://..., tls://..., or bare domain like github.com)
@@ -169,6 +173,13 @@ func Run(ctx context.Context, target string, opts Options) Result {
 			add(probeMacApp(ctx, now, target))
 		}()
 	}
+
+	// 8. Matching active crontab jobs (e.g. `when jrnl`, `when ditto`, `when update-homebrew`)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		add(probeCrontabMatch(ctx, now, target))
+	}()
 
 	wg.Wait()
 
@@ -268,12 +279,14 @@ func tagOrder(tag string) int {
 		return 7
 	case "proc":
 		return 8
-	case "launchd":
+	case "cron":
 		return 9
-	case "history":
+	case "launchd":
 		return 10
-	default:
+	case "history":
 		return 11
+	default:
+		return 12
 	}
 }
 
@@ -1333,4 +1346,65 @@ func truncate(s string, max int) string {
 		return s
 	}
 	return s[:max-3] + "..."
+}
+
+// --- 10. Crontab Jobs Probe ---
+
+func readCrontab(ctx context.Context) string {
+	tctx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
+	defer cancel()
+	out, err := exec.CommandContext(tctx, "crontab", "-l").Output()
+	if err != nil {
+		return ""
+	}
+	return string(out)
+}
+
+func probeAllScheduledJobs(ctx context.Context, now time.Time) []Entry {
+	raw := readCrontab(ctx)
+	jobs := parseCrontab(now, raw)
+	sort.Slice(jobs, func(i, j int) bool {
+		return jobs[i].NextRun.Before(jobs[j].NextRun)
+	})
+	entries := make([]Entry, 0, len(jobs))
+	for _, j := range jobs {
+		ts := j.NextRun
+		entries = append(entries, Entry{
+			Tag:      "cron",
+			Label:    j.Schedule,
+			Time:     &ts,
+			Relative: FormatRelative(now, ts),
+			Detail:   j.Command,
+		})
+	}
+	return entries
+}
+
+func probeCrontabMatch(ctx context.Context, now time.Time, target string) []Entry {
+	needle := strings.ToLower(strings.TrimSpace(target))
+	if needle == "" {
+		return nil
+	}
+	raw := readCrontab(ctx)
+	if raw == "" {
+		return nil
+	}
+	jobs := parseCrontab(now, raw)
+	sort.Slice(jobs, func(i, j int) bool {
+		return jobs[i].NextRun.Before(jobs[j].NextRun)
+	})
+	var entries []Entry
+	for _, j := range jobs {
+		if strings.Contains(strings.ToLower(j.Command), needle) {
+			ts := j.NextRun
+			entries = append(entries, Entry{
+				Tag:      "cron",
+				Label:    j.Schedule,
+				Time:     &ts,
+				Relative: FormatRelative(now, ts),
+				Detail:   j.Command,
+			})
+		}
+	}
+	return entries
 }
