@@ -1119,12 +1119,16 @@ func probeBoot(ctx context.Context, now time.Time) []Entry {
 			if m := reBootSec.FindStringSubmatch(string(out)); len(m) == 2 {
 				if sec, err := strconv.ParseInt(m[1], 10, 64); err == nil {
 					t := time.Unix(sec, 0).In(now.Location())
+					detail := bootSystemDetails(tctx)
+					if detail == "" {
+						detail = fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH)
+					}
 					return []Entry{{
 						Tag:      "system",
 						Label:    "last boot",
 						Time:     &t,
 						Relative: FormatRelative(now, t),
-						Detail:   fmt.Sprintf("up %s", strings.TrimSuffix(FormatRelative(now, t), " ago")),
+						Detail:   detail,
 					}}
 				}
 			}
@@ -1138,6 +1142,27 @@ func probeBoot(ctx context.Context, now time.Time) []Entry {
 		}}
 	}
 	return nil
+}
+
+func bootSystemDetails(ctx context.Context) string {
+	var parts []string
+	verOut, err1 := exec.CommandContext(ctx, "sw_vers", "-productVersion").Output()
+	buildOut, err2 := exec.CommandContext(ctx, "sw_vers", "-buildVersion").Output()
+	if err1 == nil {
+		ver := strings.TrimSpace(string(verOut))
+		if err2 == nil {
+			parts = append(parts, fmt.Sprintf("macOS %s (%s) %s", ver, strings.TrimSpace(string(buildOut)), runtime.GOARCH))
+		} else {
+			parts = append(parts, fmt.Sprintf("macOS %s %s", ver, runtime.GOARCH))
+		}
+	}
+	if loadOut, err := exec.CommandContext(ctx, "sysctl", "-n", "vm.loadavg").Output(); err == nil {
+		fields := strings.Fields(strings.Trim(strings.TrimSpace(string(loadOut)), "{}"))
+		if len(fields) >= 3 {
+			parts = append(parts, fmt.Sprintf("load %s, %s, %s", fields[0], fields[1], fields[2]))
+		}
+	}
+	return strings.Join(parts, " · ")
 }
 
 func probeWakeSleep(ctx context.Context, now time.Time, mode string) []Entry {
