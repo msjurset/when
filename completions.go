@@ -1,0 +1,78 @@
+package main
+
+import (
+	"fmt"
+	"io"
+)
+
+func printCompletion(shell string, stdout, stderr io.Writer) int {
+	switch shell {
+	case "zsh":
+		fmt.Fprint(stdout, zshCompletion)
+		return 0
+	case "bash":
+		fmt.Fprint(stdout, bashCompletion)
+		return 0
+	default:
+		fmt.Fprintf(stderr, "when: unsupported shell %q (supported: zsh, bash)\n", shell)
+		return 2
+	}
+}
+
+const zshCompletion = `#compdef when
+
+_when() {
+  local context state state_descr line
+  typeset -A opt_args
+
+  _arguments -C \
+    '(- *)-version[Print version and exit]' \
+    '(- *)-h[Show help]' \
+    '(- *)-help[Show help]' \
+    '(- *)-completion[Print shell completion script]:shell:(zsh bash)' \
+    '-since[Show timeline of updates, commits, and file changes since window]:window:(today yesterday 1h 2h 24h 7d 2w)' \
+    '-json[Output structured JSON]' \
+    '-v[Show elapsed probe timing]' \
+    '*: :->args'
+
+  case "$state" in
+    args)
+      [[ "$PREFIX" == -* ]] && return 0
+      _alternative \
+        'keywords:when keyword:((boot:"Last system boot time and uptime" wake:"Recent macOS wake events" sleep:"Recent macOS sleep events" backup:"Last Time Machine backup" utc:"Current UTC time" tokyo:"Current time in Tokyo" london:"Current time in London"))' \
+        'files:file:_files'
+      ;;
+  esac
+}
+
+_when "$@"
+`
+
+const bashCompletion = `_when() {
+  local cur prev opts
+  COMPREPLY=()
+  cur="${COMP_WORDS[COMP_CWORD]}"
+  prev="${COMP_WORDS[COMP_CWORD-1]}"
+  opts="-since -json -v -completion -version -help"
+
+  case "$prev" in
+    -completion)
+      COMPREPLY=( $(compgen -W "zsh bash" -- "$cur") )
+      return 0
+      ;;
+    -since)
+      COMPREPLY=( $(compgen -W "today yesterday 1h 2h 24h 7d 2w" -- "$cur") )
+      return 0
+      ;;
+  esac
+
+  if [[ "$cur" == -* ]]; then
+    COMPREPLY=( $(compgen -W "$opts" -- "$cur") )
+    return 0
+  fi
+
+  COMPREPLY=( $(compgen -W "boot wake sleep backup utc tokyo london" -- "$cur") $(compgen -f -- "$cur") )
+}
+
+complete -F _when when
+`

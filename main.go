@@ -1,0 +1,232 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/msjurset/when/internal/probe"
+)
+
+var version = "0.1.0"
+
+var reNegDateOffset = regexp.MustCompile(`^-\d+(mo|[dwhmsy])$`)
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	// Allow negative date offsets like `when -14d` without flag.FlagSet treating them as unknown flags.
+	normalized := make([]string, 0, len(args)+1)
+	insertedDash := false
+	for _, a := range args {
+		if !insertedDash && reNegDateOffset.MatchString(strings.ToLower(a)) {
+			normalized = append(normalized, "--")
+			insertedDash = true
+		}
+		normalized = append(normalized, a)
+	}
+
+	fs := flag.NewFlagSet("when", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	sinceFlag := fs.String("since", "", "Show timeline of Homebrew updates, git commits, and CWD file changes since window (today, yesterday, 2h, 7d, YYYY-MM-DD)")
+	jsonOut := fs.Bool("json", false, "Output structured JSON")
+	verbose := fs.Bool("v", false, "Show elapsed probe timing")
+	compShell := fs.String("completion", "", "Print shell completion script (zsh or bash)")
+	showVersion := fs.Bool("version", false, "Print version and exit")
+
+	fs.Usage = func() {
+		fmt.Fprintf(stderr, "Usage: %s [flags] <target> [target...]\n\n", filepath.Base(os.Args[0]))
+		fmt.Fprintf(stderr, "Examples:\n")
+		fmt.Fprintf(stderr, "  when node                      # Homebrew install/update, history, process\n")
+		fmt.Fprintf(stderr, "  when -since today              # Timeline of today's updates, commits & files\n")
+		fmt.Fprintf(stderr, "  when '0 9 * * 1-5'             # Next 5 cron trigger times\n")
+		fmt.Fprintf(stderr, "  when https://example.com       # TLS certificate expiration\n")
+		fmt.Fprintf(stderr, "  when :8080                     # Listening process start time\n")
+		fmt.Fprintf(stderr, "  when boot | wake | backup      # System boot, wake, or Time Machine backup\n")
+		fmt.Fprintf(stderr, "  when +90d | -14d | tokyo       # Date arithmetic and world clock\n")
+		fmt.Fprintf(stderr, "  when 1795099839                # Epoch / ISO timestamp conversion\n\n")
+		fmt.Fprintf(stderr, "Flags:\n")
+		fs.PrintDefaults()
+	}
+
+	if err := fs.Parse(normalized); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+
+	if *showVersion {
+		fmt.Fprintf(stdout, "when %s\n", version)
+		return 0
+	}
+
+	if *compShell != "" {
+		return printCompletion(*compShell, stdout, stderr)
+	}
+
+	color := false
+	if f, ok := stdout.(*os.File); ok {
+		color = shouldUseColor(f)
+	}
+
+	if *sinceFlag != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		res, err := probe.RunSince(ctx, *sinceFlag, probe.Options{})
+		cancel()
+		if err != nil {
+			fmt.Fprintf(stderr, "when: %v\n", err)
+			return 2
+		}
+		if *jsonOut {
+			return writeJSON(stdout, res)
+		}
+		renderResult(stdout, res, color, *verbose, false)
+		return 0
+	}
+
+	targets := fs.Args()
+	if len(targets) == 0 && isPipedStdin(os.Stdin) {
+		targets = readTargets(os.Stdin)
+	}
+	if len(targets) == 0 {
+		fs.Usage()
+		return 2
+	}
+
+	var results []probe.Result
+	exitCode := 0
+	for i, target := range targets {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		res := probe.Run(ctx, target, probe.Options{})
+		cancel()
+
+		if len(res.Entries) == 0 {
+			exitCode = 1
+		}
+		if *jsonOut {
+			results = append(results, res)
+			continue
+		}
+		if i > 0 {
+			fmt.Fprintln(stdout)
+		}
+		renderResult(stdout, res, color, *verbose, len(targets) > 1)
+	}
+
+	if *jsonOut {
+		if len(results) == 1 {
+			return writeJSON(stdout, results[0])
+		}
+		return writeJSON(stdout, results)
+	}
+	return exitCode
+}
+
+func renderResult(w io.Writer, res probe.Result, color, verbose, showHeader bool) {
+	if showHeader {
+		fmt.Fprintf(w, "%s=== %s ===%s\n", ansi(color, "1"), res.Target, ansi(color, "0"))
+	}
+	if len(res.Entries) == 0 {
+		fmt.Fprintf(w, "No timestamp or schedule information found for %q.\n", res.Target)
+		return
+	}
+	for _, e := range res.Entries {
+		tag := fmt.Sprintf("[%s]", e.Tag)
+		tagCol := tagColor(e.Tag)
+		relPart := ""
+		if e.Relative != "" {
+			relPart = fmt.Sprintf("  %s(%s)%s", ansi(color, "33"), e.Relative, ansi(color, "0"))
+		}
+		if e.Label != "" {
+			fmt.Fprintf(w, "%s%-10s%s %s%-16s%s %s%s\n",
+				ansi(color, tagCol), tag, ansi(color, "0"),
+				ansi(color, "1"), e.Label, ansi(color, "0"),
+				e.Detail, relPart)
+		} else {
+			fmt.Fprintf(w, "%s%-10s%s %s%s\n",
+				ansi(color, tagCol), tag, ansi(color, "0"),
+				e.Detail, relPart)
+		}
+	}
+	if verbose {
+		fmt.Fprintf(w, "%s[%.2fms]%s\n", ansi(color, "2"), res.ElapsedMs, ansi(color, "0"))
+	}
+}
+
+func tagColor(tag string) string {
+	switch tag {
+	case "brew":
+		return "32"
+	case "git":
+		return "35"
+	case "history":
+		return "36"
+	case "cron", "launchd":
+		return "34"
+	case "cert":
+		return "31"
+	case "proc", "system", "backup":
+		return "33"
+	default:
+		return "36"
+	}
+}
+
+func writeJSON(w io.Writer, v any) int {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return 1
+	}
+	return 0
+}
+
+func shouldUseColor(f *os.File) bool {
+	if os.Getenv("NO_COLOR") != "" || os.Getenv("TERM") == "dumb" {
+		return false
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return (fi.Mode() & os.ModeCharDevice) != 0
+}
+
+func ansi(enabled bool, code string) string {
+	if !enabled {
+		return ""
+	}
+	return "\033[" + code + "m"
+}
+
+func isPipedStdin(f *os.File) bool {
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	return (fi.Mode() & os.ModeCharDevice) == 0
+}
+
+func readTargets(r io.Reader) []string {
+	var out []string
+	scanner := bufio.NewScanner(io.LimitReader(r, 64*1024))
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line != "" {
+			out = append(out, line)
+		}
+	}
+	return out
+}

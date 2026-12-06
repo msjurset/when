@@ -1,0 +1,27 @@
+#compdef when
+
+_when() {
+  local context state state_descr line
+  typeset -A opt_args
+
+  _arguments -C \
+    '(- *)-version[Print version and exit]' \
+    '(- *)-h[Show help]' \
+    '(- *)-help[Show help]' \
+    '(- *)-completion[Print shell completion script]:shell:(zsh bash)' \
+    '-since[Show timeline of updates, commits, and file changes since window]:window:(today yesterday 1h 2h 24h 7d 2w)' \
+    '-json[Output structured JSON]' \
+    '-v[Show elapsed probe timing]' \
+    '*: :->args'
+
+  case "$state" in
+    args)
+      [[ "$PREFIX" == -* ]] && return 0
+      _alternative \
+        'keywords:when keyword:((boot:"Last system boot time and uptime" wake:"Recent macOS wake events" sleep:"Recent macOS sleep events" backup:"Last Time Machine backup" utc:"Current UTC time" tokyo:"Current time in Tokyo" london:"Current time in London"))' \
+        'files:file:_files'
+      ;;
+  esac
+}
+
+_when "$@"

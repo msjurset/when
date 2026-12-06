@@ -1,0 +1,10 @@
+Third-Party Notices
+===================
+
+when is built exclusively using the Go standard library and has zero external
+third-party Go module dependencies.
+
+Runtime integrations (optional, invoked as external OS utilities when present):
+- git (commit/ref timestamps)
+- lsof, ps (process and port start times)
+- sysctl, pmset, mdls, tmutil (macOS boot/wake, Spotlight app dates, Time Machine)

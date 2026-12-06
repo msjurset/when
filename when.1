@@ -1,0 +1,91 @@
+.TH WHEN 1 "December 2026" "when 0.1.0" "User Commands"
+.SH NAME
+when \- local timeline, timestamp, schedule, and expiration inspector
+.SH SYNOPSIS
+.B when
+[\fIflags\fR]
+\fItarget\fR ...
+.br
+.B when
+\fB\-since\fR \fIwindow\fR
+.SH DESCRIPTION
+.B when
+is a zero-dependency local CLI that answers "when did X happen, or when will X
+happen next?" across your filesystem, git repositories, shell history, Homebrew
+Cellar, running processes, TLS certificates, cron expressions, LaunchAgents,
+macOS Spotlight apps, timezones, and system events.
+.SH PROBES
+.TP
+.B Command history
+Scans \fI~/.zsh_history\fR (\fBEXTENDED_HISTORY\fR) for first run, last run,
+and total invocation count.
+.TP
+.B Homebrew receipts
+Reads \fIINSTALL_RECEIPT.json\fR directly from Homebrew's Cellar without
+spawning \fBbrew\fR.
+.TP
+.B Files, directories & Git
+Reports filesystem modification and creation (birthtime) timestamps, last
+\fBgit log\fR commit touching the path, and commit timestamps for git branches,
+tags, and SHAs.
+.TP
+.B Processes & ports
+Accepts \fB:8080\fR, \fBpid:1234\fR, or a process name to show exact start time
+and uptime.
+.TP
+.B Cron & LaunchAgents
+Parses 5-field cron expressions (and \fB@daily\fR/\fB@hourly\fR presets) to
+show the next 5 trigger times, and inspects macOS \fILaunchAgents\fR/\fILaunchDaemons\fR
+schedules.
+.TP
+.B TLS certificates
+Accepts \fBhttps://host[:port]\fR or local \fI.pem\fR/\fI.crt\fR files to show
+certificate issuance and expiration dates.
+.TP
+.B Timestamps, date math & timezones
+Converts 10-digit/13-digit Unix epochs and ISO-8601 strings, computes relative
+offsets (\fB+90d\fR, \fB-14d\fR, \fB+6h\fR, \fB-3w\fR), and displays world
+clock times (\fButc\fR, \fBtokyo\fR, \fBlondon\fR, or any IANA zone).
+.TP
+.B System events & apps
+Supports \fBboot\fR, \fBwake\fR, \fBsleep\fR, \fBbackup\fR (Time Machine), and
+macOS \fI/Applications\fR Spotlight metadata (date added & last opened).
+.SH OPTIONS
+.TP
+.B \-since \fIwindow\fR
+Show a unified timeline of Homebrew updates, git commits in CWD, and files
+modified in CWD since \fIwindow\fR (\fBtoday\fR, \fByesterday\fR, \fB2h\fR,
+\fB7d\fR, \fB2w\fR, or \fBYYYY-MM-DD\fR).
+.TP
+.B \-json
+Output structured JSON.
+.TP
+.B \-v
+Show elapsed probe timing.
+.TP
+.B \-completion \fIshell\fR
+Print shell completion script (\fBzsh\fR or \fBbash\fR).
+.TP
+.B \-version
+Print version and exit.
+.SH EXAMPLES
+.nf
+when node
+when -since today
+when '0 9 * * 1-5'
+when https://example.com
+when :8080
+when boot
+when +90d
+when -14d
+when tokyo
+when 1795099839
+.fi
+.SH SEE ALSO
+.BR swhatis (1),
+.BR swhere (1),
+.BR how (1),
+.BR why (1),
+.BR explain (1)
+.SH AUTHOR
+Mark Sjurseth

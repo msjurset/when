@@ -1,0 +1,5 @@
+/when
+*.out
+.DS_Store
+GEMINI.md
+CLAUDE.md

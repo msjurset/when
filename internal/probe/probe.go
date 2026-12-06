@@ -1,0 +1,1090 @@
+package probe
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"net"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Run dispatches concurrent local probes for target and returns aggregated timestamped results.
+func Run(ctx context.Context, target string, opts Options) Result {
+	start := time.Now()
+	now := opts.Now
+	if now.IsZero() {
+		now = start
+	}
+	if opts.CWD == "" {
+		opts.CWD, _ = os.Getwd()
+	}
+	if opts.HistoryFile == "" {
+		opts.HistoryFile = defaultHistoryFile()
+	}
+	if len(opts.CellarDirs) == 0 {
+		opts.CellarDirs = defaultCellarDirs()
+	}
+
+	res := Result{Target: target}
+
+	// Fast-path: deterministic non-IO formats (cron, date math, epoch/ISO, timezone)
+	if entries := probeCron(now, target); len(entries) > 0 {
+		res.Entries = entries
+		res.ElapsedMs = float64(time.Since(start).Microseconds()) / 1000.0
+		return res
+	}
+	if entries := probeDateMath(now, target); len(entries) > 0 {
+		res.Entries = entries
+		res.ElapsedMs = float64(time.Since(start).Microseconds()) / 1000.0
+		return res
+	}
+	if entries := probeTimestamp(now, target); len(entries) > 0 {
+		res.Entries = entries
+		res.ElapsedMs = float64(time.Since(start).Microseconds()) / 1000.0
+		return res
+	}
+	if entries := probeTimezone(now, target); len(entries) > 0 {
+		res.Entries = entries
+		res.ElapsedMs = float64(time.Since(start).Microseconds()) / 1000.0
+		return res
+	}
+
+	// System event keywords: boot, wake, sleep, backup
+	lower := strings.ToLower(strings.TrimSpace(target))
+	switch lower {
+	case "boot", "uptime":
+		res.Entries = probeBoot(ctx, now)
+		res.ElapsedMs = float64(time.Since(start).Microseconds()) / 1000.0
+		return res
+	case "wake", "sleep":
+		res.Entries = probeWakeSleep(ctx, now, lower)
+		res.ElapsedMs = float64(time.Since(start).Microseconds()) / 1000.0
+		return res
+	case "backup", "timemachine":
+		res.Entries = probeBackup(ctx, now)
+		res.ElapsedMs = float64(time.Since(start).Microseconds()) / 1000.0
+		return res
+	}
+
+	// TLS URL probe (https://...)
+	if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "tls://") {
+		res.Entries = probeTLSURL(ctx, now, target)
+		res.ElapsedMs = float64(time.Since(start).Microseconds()) / 1000.0
+		return res
+	}
+
+	// Port or PID probe (:8080, pid:1234)
+	if strings.HasPrefix(target, ":") && isAllDigits(target[1:]) {
+		res.Entries = probePort(ctx, now, target[1:])
+		res.ElapsedMs = float64(time.Since(start).Microseconds()) / 1000.0
+		return res
+	}
+	if strings.HasPrefix(lower, "pid:") && isAllDigits(target[4:]) {
+		res.Entries = probePID(ctx, now, target[4:])
+		res.ElapsedMs = float64(time.Since(start).Microseconds()) / 1000.0
+		return res
+	}
+
+	// Concurrent fan-out across applicable local probes
+	var (
+		wg sync.WaitGroup
+		mu sync.Mutex
+	)
+	add := func(entries []Entry) {
+		if len(entries) == 0 {
+			return
+		}
+		mu.Lock()
+		res.Entries = append(res.Entries, entries...)
+		mu.Unlock()
+	}
+
+	// 1. Local file / directory / TLS cert file + git log
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		add(probeFileAndGit(ctx, now, target, opts.CWD))
+	}()
+
+	// 2. Git ref (branch / tag / commit SHA) in CWD
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		add(probeGitRef(ctx, now, target, opts.CWD))
+	}()
+
+	// 3. Homebrew Cellar INSTALL_RECEIPT.json
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		add(probeBrewFormula(now, target, opts.CellarDirs))
+	}()
+
+	// 4. Shell history (~/.zsh_history)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		add(probeHistory(now, target, opts.HistoryFile))
+	}()
+
+	// 5. Running process by name
+	if !strings.ContainsAny(target, "/ \t") {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			add(probeProcessName(ctx, now, target))
+		}()
+	}
+
+	// 6. LaunchAgents / LaunchDaemons schedule
+	if runtime.GOOS == "darwin" && !strings.ContainsAny(target, " \t") {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			add(probeLaunchd(now, target))
+		}()
+	}
+
+	// 7. macOS /Applications Spotlight dates
+	if runtime.GOOS == "darwin" && !strings.ContainsAny(target, " \t") {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			add(probeMacApp(ctx, now, target))
+		}()
+	}
+
+	wg.Wait()
+
+	// Stable ordering by tag priority so output is deterministic and easy to scan
+	sort.SliceStable(res.Entries, func(i, j int) bool {
+		return tagOrder(res.Entries[i].Tag) < tagOrder(res.Entries[j].Tag)
+	})
+
+	res.ElapsedMs = float64(time.Since(start).Microseconds()) / 1000.0
+	return res
+}
+
+// RunSince collects a cross-cutting timeline of changes since a cutoff window
+// (Homebrew formulae updated, git commits in CWD, files modified in CWD).
+func RunSince(ctx context.Context, sinceSpec string, opts Options) (Result, error) {
+	start := time.Now()
+	now := opts.Now
+	if now.IsZero() {
+		now = start
+	}
+	if opts.CWD == "" {
+		opts.CWD, _ = os.Getwd()
+	}
+	if len(opts.CellarDirs) == 0 {
+		opts.CellarDirs = defaultCellarDirs()
+	}
+
+	cutoff, err := ParseSince(now, sinceSpec)
+	if err != nil {
+		return Result{}, err
+	}
+
+	res := Result{Target: "since " + sinceSpec}
+	var (
+		wg sync.WaitGroup
+		mu sync.Mutex
+	)
+	add := func(entries []Entry) {
+		if len(entries) == 0 {
+			return
+		}
+		mu.Lock()
+		res.Entries = append(res.Entries, entries...)
+		mu.Unlock()
+	}
+
+	// 1. Homebrew formulae updated since cutoff
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		add(probeBrewSince(now, cutoff, opts.CellarDirs))
+	}()
+
+	// 2. Git commits in CWD since cutoff
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		add(probeGitSince(ctx, now, cutoff, opts.CWD))
+	}()
+
+	// 3. Files modified in CWD since cutoff (top-level + 1 level deep, bounded)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		add(probeFilesSince(now, cutoff, opts.CWD))
+	}()
+
+	wg.Wait()
+
+	sort.SliceStable(res.Entries, func(i, j int) bool {
+		ti, tj := res.Entries[i].Time, res.Entries[j].Time
+		if ti != nil && tj != nil && !ti.Equal(*tj) {
+			return ti.After(*tj)
+		}
+		return tagOrder(res.Entries[i].Tag) < tagOrder(res.Entries[j].Tag)
+	})
+
+	res.ElapsedMs = float64(time.Since(start).Microseconds()) / 1000.0
+	return res, nil
+}
+
+func tagOrder(tag string) int {
+	switch tag {
+	case "file":
+		return 1
+	case "cert":
+		return 2
+	case "git":
+		return 3
+	case "brew":
+		return 4
+	case "app":
+		return 5
+	case "proc":
+		return 6
+	case "launchd":
+		return 7
+	case "history":
+		return 8
+	default:
+		return 9
+	}
+}
+
+func defaultHistoryFile() string {
+	if h := strings.TrimSpace(os.Getenv("HISTFILE")); h != "" {
+		return h
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, ".zsh_history")
+}
+
+func defaultCellarDirs() []string {
+	var dirs []string
+	for _, d := range []string{"/opt/homebrew/Cellar", "/usr/local/Cellar"} {
+		if info, err := os.Stat(d); err == nil && info.IsDir() {
+			dirs = append(dirs, d)
+		}
+	}
+	return dirs
+}
+
+// --- 1. File, Directory, Local Cert & Git Log ---
+
+func probeFileAndGit(ctx context.Context, now time.Time, target, cwd string) []Entry {
+	path := target
+	if strings.HasPrefix(path, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			path = filepath.Join(home, path[2:])
+		}
+	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(cwd, path)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil
+	}
+
+	var entries []Entry
+	mod := info.ModTime()
+	entries = append(entries, Entry{
+		Tag:      "file",
+		Label:    "modified",
+		Time:     &mod,
+		Relative: FormatRelative(now, mod),
+		Detail:   fmt.Sprintf("%s  (%s)", mod.Format("2006-01-02 15:04:05 MST"), target),
+	})
+
+	if birth, ok := fileBirthTime(info); ok {
+		entries = append(entries, Entry{
+			Tag:      "file",
+			Label:    "created",
+			Time:     &birth,
+			Relative: FormatRelative(now, birth),
+			Detail:   birth.Format("2006-01-02 15:04:05 MST"),
+		})
+	}
+
+	// If it looks like a PEM/CRT certificate file, parse X.509 expiry
+	lower := strings.ToLower(path)
+	if !info.IsDir() && (strings.HasSuffix(lower, ".pem") || strings.HasSuffix(lower, ".crt") || strings.HasSuffix(lower, ".cer")) {
+		entries = append(entries, probeCertFile(now, path)...)
+	}
+
+	// Last git commit touching this path
+	tctx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
+	defer cancel()
+	cmd := exec.CommandContext(tctx, "git", "-C", cwd, "log", "-1", "--format=%ct|%an|%s", "--", target)
+	if out, err := cmd.Output(); err == nil {
+		if e, ok := parseGitLogLine(now, "last commit", strings.TrimSpace(string(out))); ok {
+			entries = append(entries, e)
+		}
+	}
+	return entries
+}
+
+func probeCertFile(now time.Time, path string) []Entry {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	block, _ := pem.Decode(data)
+	var der []byte
+	if block != nil {
+		der = block.Bytes
+	} else {
+		der = data
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil
+	}
+	return formatCertEntries(now, cert)
+}
+
+func probeTLSURL(ctx context.Context, now time.Time, raw string) []Entry {
+	normalized := raw
+	if strings.HasPrefix(strings.ToLower(normalized), "tls://") {
+		normalized = "https://" + normalized[6:]
+	}
+	u, err := url.Parse(normalized)
+	if err != nil || u.Host == "" {
+		return nil
+	}
+	host := u.Host
+	if !strings.Contains(host, ":") {
+		host += ":443"
+	}
+
+	dialer := &net.Dialer{Timeout: 2 * time.Second}
+	conn, err := tls.DialWithDialer(dialer, "tcp", host, &tls.Config{MinVersion: tls.VersionTLS12})
+	if err != nil {
+		return []Entry{{
+			Tag:    "cert",
+			Label:  "error",
+			Detail: fmt.Sprintf("TLS connect to %s failed: %v", host, err),
+		}}
+	}
+	defer conn.Close()
+
+	certs := conn.ConnectionState().PeerCertificates
+	if len(certs) == 0 {
+		return nil
+	}
+	return formatCertEntries(now, certs[0])
+}
+
+func formatCertEntries(now time.Time, cert *x509.Certificate) []Entry {
+	notAfter := cert.NotAfter.In(now.Location())
+	notBefore := cert.NotBefore.In(now.Location())
+	status := "valid"
+	if now.After(notAfter) {
+		status = "EXPIRED"
+	}
+	subject := cert.Subject.CommonName
+	if subject == "" && len(cert.DNSNames) > 0 {
+		subject = cert.DNSNames[0]
+	}
+	return []Entry{
+		{
+			Tag:      "cert",
+			Label:    "expires",
+			Time:     &notAfter,
+			Relative: FormatRelative(now, notAfter),
+			Detail:   fmt.Sprintf("%s  [%s] CN=%s", notAfter.Format("2006-01-02 15:04:05 MST"), status, subject),
+		},
+		{
+			Tag:      "cert",
+			Label:    "issued",
+			Time:     &notBefore,
+			Relative: FormatRelative(now, notBefore),
+			Detail:   fmt.Sprintf("%s  Issuer=%s", notBefore.Format("2006-01-02 15:04:05 MST"), cert.Issuer.CommonName),
+		},
+	}
+}
+
+// --- 2. Git Ref Probe ---
+
+func probeGitRef(ctx context.Context, now time.Time, target, cwd string) []Entry {
+	if target == "." || target == ".." || strings.Contains(target, " ") {
+		return nil
+	}
+	tctx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
+	defer cancel()
+	verify := exec.CommandContext(tctx, "git", "-C", cwd, "rev-parse", "--verify", "--quiet", target+"^{commit}")
+	if err := verify.Run(); err != nil {
+		return nil
+	}
+	cmd := exec.CommandContext(tctx, "git", "-C", cwd, "log", "-1", "--format=%ct|%an|%s", target)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	e, ok := parseGitLogLine(now, "ref "+target, strings.TrimSpace(string(out)))
+	if !ok {
+		return nil
+	}
+	return []Entry{e}
+}
+
+func parseGitLogLine(now time.Time, label, line string) (Entry, bool) {
+	parts := strings.SplitN(line, "|", 3)
+	if len(parts) < 3 {
+		return Entry{}, false
+	}
+	sec, err := strconv.ParseInt(strings.TrimSpace(parts[0]), 10, 64)
+	if err != nil {
+		return Entry{}, false
+	}
+	t := time.Unix(sec, 0).In(now.Location())
+	return Entry{
+		Tag:      "git",
+		Label:    label,
+		Time:     &t,
+		Relative: FormatRelative(now, t),
+		Detail:   fmt.Sprintf("%s  %s — %s", t.Format("2006-01-02 15:04:05"), parts[1], parts[2]),
+	}, true
+}
+
+// --- 3. Homebrew Receipt Probe ---
+
+type brewReceipt struct {
+	Time int64 `json:"time"`
+}
+
+func probeBrewFormula(now time.Time, target string, cellarDirs []string) []Entry {
+	if strings.ContainsAny(target, "/ \t") {
+		return nil
+	}
+	for _, cellar := range cellarDirs {
+		pkgDir := filepath.Join(cellar, target)
+		versions, err := os.ReadDir(pkgDir)
+		if err != nil || len(versions) == 0 {
+			continue
+		}
+		var latestTime time.Time
+		var latestVer string
+		for _, v := range versions {
+			if !v.IsDir() {
+				continue
+			}
+			receiptPath := filepath.Join(pkgDir, v.Name(), "INSTALL_RECEIPT.json")
+			data, err := os.ReadFile(receiptPath)
+			if err != nil {
+				continue
+			}
+			var rec brewReceipt
+			if json.Unmarshal(data, &rec) == nil && rec.Time > 0 {
+				t := time.Unix(rec.Time, 0).In(now.Location())
+				if t.After(latestTime) {
+					latestTime = t
+					latestVer = v.Name()
+				}
+			}
+		}
+		if !latestTime.IsZero() {
+			ts := latestTime
+			return []Entry{{
+				Tag:      "brew",
+				Label:    target + " " + latestVer,
+				Time:     &ts,
+				Relative: FormatRelative(now, ts),
+				Detail:   fmt.Sprintf("%s  (%s)", ts.Format("2006-01-02 15:04:05 MST"), filepath.Join(pkgDir, latestVer)),
+			}}
+		}
+	}
+	return nil
+}
+
+func probeBrewSince(now, cutoff time.Time, cellarDirs []string) []Entry {
+	var entries []Entry
+	for _, cellar := range cellarDirs {
+		pkgs, err := os.ReadDir(cellar)
+		if err != nil {
+			continue
+		}
+		for _, pkg := range pkgs {
+			if !pkg.IsDir() {
+				continue
+			}
+			pkgDir := filepath.Join(cellar, pkg.Name())
+			versions, err := os.ReadDir(pkgDir)
+			if err != nil {
+				continue
+			}
+			var latestTime time.Time
+			var latestVer string
+			for _, v := range versions {
+				if !v.IsDir() {
+					continue
+				}
+				data, err := os.ReadFile(filepath.Join(pkgDir, v.Name(), "INSTALL_RECEIPT.json"))
+				if err != nil {
+					continue
+				}
+				var rec brewReceipt
+				if json.Unmarshal(data, &rec) == nil && rec.Time > 0 {
+					t := time.Unix(rec.Time, 0).In(now.Location())
+					if t.After(latestTime) {
+						latestTime = t
+						latestVer = v.Name()
+					}
+				}
+			}
+			if !latestTime.IsZero() && !latestTime.Before(cutoff) {
+				ts := latestTime
+				entries = append(entries, Entry{
+					Tag:      "brew",
+					Label:    pkg.Name() + " " + latestVer,
+					Time:     &ts,
+					Relative: FormatRelative(now, ts),
+					Detail:   ts.Format("2006-01-02 15:04:05"),
+				})
+			}
+		}
+	}
+	return entries
+}
+
+// --- 4. Zsh History Probe ---
+
+func probeHistory(now time.Time, target, histPath string) []Entry {
+	if histPath == "" || strings.TrimSpace(target) == "" {
+		return nil
+	}
+	f, err := os.Open(histPath)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+
+	needle := strings.ToLower(strings.TrimSpace(target))
+	isSingleWord := !strings.ContainsAny(needle, " \t")
+
+	type histMatch struct {
+		ts  time.Time
+		cmd string
+	}
+	var (
+		count  int
+		first  histMatch
+		recent []histMatch
+	)
+
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 64*1024), 1024*1024)
+	for scanner.Scan() {
+		line := scanner.Text()
+		// Zsh EXTENDED_HISTORY format: ": 1795099839:0;command..."
+		if !strings.HasPrefix(line, ": ") {
+			continue
+		}
+		semi := strings.IndexByte(line, ';')
+		if semi < 0 {
+			continue
+		}
+		meta := line[2:semi]
+		colon := strings.IndexByte(meta, ':')
+		if colon <= 0 {
+			continue
+		}
+		sec, err := strconv.ParseInt(meta[:colon], 10, 64)
+		if err != nil || sec <= 0 {
+			continue
+		}
+		cmd := strings.TrimSpace(line[semi+1:])
+		if cmd == "" || strings.HasPrefix(cmd, "when ") || cmd == "when" {
+			continue
+		}
+
+		lowerCmd := strings.ToLower(cmd)
+		matched := false
+		if isSingleWord {
+			fields := strings.Fields(lowerCmd)
+			if len(fields) > 0 && (fields[0] == needle || (fields[0] == "sudo" && len(fields) > 1 && fields[1] == needle)) {
+				matched = true
+			}
+		} else if strings.Contains(lowerCmd, needle) {
+			matched = true
+		}
+
+		if !matched {
+			continue
+		}
+
+		m := histMatch{ts: time.Unix(sec, 0).In(now.Location()), cmd: cmd}
+		if count == 0 {
+			first = m
+		}
+		count++
+		recent = append(recent, m)
+		if len(recent) > 3 {
+			recent = recent[1:]
+		}
+	}
+
+	if count == 0 {
+		return nil
+	}
+
+	last := recent[len(recent)-1]
+	entries := []Entry{
+		{
+			Tag:      "history",
+			Label:    fmt.Sprintf("last (%d runs)", count),
+			Time:     &last.ts,
+			Relative: FormatRelative(now, last.ts),
+			Detail:   fmt.Sprintf("%s  %s", last.ts.Format("2006-01-02 15:04:05"), truncate(last.cmd, 72)),
+		},
+	}
+	if count > 1 {
+		entries = append(entries, Entry{
+			Tag:      "history",
+			Label:    "first",
+			Time:     &first.ts,
+			Relative: FormatRelative(now, first.ts),
+			Detail:   fmt.Sprintf("%s  %s", first.ts.Format("2006-01-02 15:04:05"), truncate(first.cmd, 72)),
+		})
+	}
+	return entries
+}
+
+// --- 5. Process & Port Start Time Probe ---
+
+func probePort(ctx context.Context, now time.Time, port string) []Entry {
+	tctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	out, err := exec.CommandContext(tctx, "lsof", "-nP", "-i", ":"+port, "-sTCP:LISTEN").Output()
+	if err != nil || len(out) == 0 {
+		// Retry without TCP:LISTEN filter (for UDP or non-listening sockets)
+		out, err = exec.CommandContext(tctx, "lsof", "-nP", "-i", ":"+port).Output()
+		if err != nil || len(out) == 0 {
+			return nil
+		}
+	}
+	seen := make(map[string]bool)
+	var entries []Entry
+	for i, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if i == 0 {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		pid := fields[1]
+		if seen[pid] || !isAllDigits(pid) {
+			continue
+		}
+		seen[pid] = true
+		entries = append(entries, probePID(ctx, now, pid)...)
+	}
+	return entries
+}
+
+func probeProcessName(ctx context.Context, now time.Time, name string) []Entry {
+	tctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	out, err := exec.CommandContext(tctx, "pgrep", "-x", name).Output()
+	if err != nil {
+		return nil
+	}
+	var entries []Entry
+	for _, pid := range strings.Fields(string(out)) {
+		if len(entries) >= 3 {
+			break
+		}
+		entries = append(entries, probePID(ctx, now, pid)...)
+	}
+	return entries
+}
+
+func probePID(ctx context.Context, now time.Time, pid string) []Entry {
+	tctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	out, err := exec.CommandContext(tctx, "ps", "-p", pid, "-o", "lstart=,comm=").Output()
+	if err != nil {
+		return nil
+	}
+	line := strings.TrimSpace(string(out))
+	if line == "" {
+		return nil
+	}
+	// lstart is 5 space-separated fields: "Sat Dec  5 09:12:04 2026"
+	fields := strings.Fields(line)
+	if len(fields) < 6 {
+		return nil
+	}
+	startStr := strings.Join(fields[:5], " ")
+	comm := strings.Join(fields[5:], " ")
+	t, err := time.ParseInLocation("Mon Jan 2 15:04:05 2006", startStr, now.Location())
+	if err != nil {
+		return []Entry{{
+			Tag:    "proc",
+			Label:  "pid " + pid,
+			Detail: fmt.Sprintf("started %s  (%s)", startStr, comm),
+		}}
+	}
+	return []Entry{{
+		Tag:      "proc",
+		Label:    "pid " + pid,
+		Time:     &t,
+		Relative: FormatRelative(now, t),
+		Detail:   fmt.Sprintf("started %s  (%s)", t.Format("2006-01-02 15:04:05 MST"), comm),
+	}}
+}
+
+// --- 6. LaunchAgent / LaunchDaemon Schedule Probe ---
+
+var (
+	reStartInterval = regexp.MustCompile(`<key>StartInterval</key>\s*<integer>(\d+)</integer>`)
+	reCalHour       = regexp.MustCompile(`<key>Hour</key>\s*<integer>(\d+)</integer>`)
+	reCalMinute     = regexp.MustCompile(`<key>Minute</key>\s*<integer>(\d+)</integer>`)
+	reCalWeekday    = regexp.MustCompile(`<key>Weekday</key>\s*<integer>(\d+)</integer>`)
+)
+
+func probeLaunchd(now time.Time, target string) []Entry {
+	home, _ := os.UserHomeDir()
+	dirs := []string{
+		filepath.Join(home, "Library", "LaunchAgents"),
+		"/Library/LaunchAgents",
+		"/Library/LaunchDaemons",
+	}
+	needle := strings.ToLower(target)
+	var entries []Entry
+	for _, dir := range dirs {
+		files, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, f := range files {
+			name := f.Name()
+			if !strings.HasSuffix(name, ".plist") || !strings.Contains(strings.ToLower(name), needle) {
+				continue
+			}
+			full := filepath.Join(dir, name)
+			data, err := os.ReadFile(full)
+			if err != nil {
+				continue
+			}
+			text := string(data)
+			sched := describeLaunchdSchedule(text)
+			info, _ := f.Info()
+			var ts *time.Time
+			rel := ""
+			if info != nil {
+				m := info.ModTime()
+				ts = &m
+				rel = FormatRelative(now, m)
+			}
+			entries = append(entries, Entry{
+				Tag:      "launchd",
+				Label:    strings.TrimSuffix(name, ".plist"),
+				Time:     ts,
+				Relative: rel,
+				Detail:   fmt.Sprintf("%s  (%s)", sched, full),
+			})
+			if len(entries) >= 5 {
+				return entries
+			}
+		}
+	}
+	return entries
+}
+
+func describeLaunchdSchedule(plistXML string) string {
+	if m := reStartInterval.FindStringSubmatch(plistXML); len(m) == 2 {
+		if sec, err := strconv.Atoi(m[1]); err == nil {
+			return fmt.Sprintf("every %s", (time.Duration(sec) * time.Second).String())
+		}
+	}
+	if strings.Contains(plistXML, "<key>StartCalendarInterval</key>") {
+		var parts []string
+		if m := reCalWeekday.FindStringSubmatch(plistXML); len(m) == 2 {
+			parts = append(parts, "weekday="+m[1])
+		}
+		if m := reCalHour.FindStringSubmatch(plistXML); len(m) == 2 {
+			h := m[1]
+			min := "00"
+			if mm := reCalMinute.FindStringSubmatch(plistXML); len(mm) == 2 {
+				min = fmt.Sprintf("%02s", mm[1])
+			}
+			parts = append(parts, fmt.Sprintf("at %s:%s", h, min))
+		}
+		if len(parts) > 0 {
+			return "calendar " + strings.Join(parts, " ")
+		}
+		return "calendar schedule"
+	}
+	if strings.Contains(plistXML, "<key>KeepAlive</key>") {
+		return "KeepAlive daemon"
+	}
+	if strings.Contains(plistXML, "<key>RunAtLoad</key>") {
+		return "RunAtLoad"
+	}
+	return "plist present"
+}
+
+// --- 7. macOS Spotlight App Probe ---
+
+func probeMacApp(ctx context.Context, now time.Time, target string) []Entry {
+	appPath := target
+	if !strings.HasSuffix(strings.ToLower(appPath), ".app") {
+		appPath = filepath.Join("/Applications", target+".app")
+	}
+	if _, err := os.Stat(appPath); err != nil {
+		// Try case-insensitive match in /Applications
+		entries, rErr := os.ReadDir("/Applications")
+		if rErr != nil {
+			return nil
+		}
+		want := strings.ToLower(target) + ".app"
+		found := ""
+		for _, e := range entries {
+			if strings.ToLower(e.Name()) == want {
+				found = filepath.Join("/Applications", e.Name())
+				break
+			}
+		}
+		if found == "" {
+			return nil
+		}
+		appPath = found
+	}
+
+	tctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	out, err := exec.CommandContext(tctx, "mdls", "-name", "kMDItemLastUsedDate", "-name", "kMDItemDateAdded", appPath).Output()
+	if err != nil {
+		return nil
+	}
+
+	var result []Entry
+	for _, line := range strings.Split(string(out), "\n") {
+		eq := strings.IndexByte(line, '=')
+		if eq < 0 {
+			continue
+		}
+		k := strings.TrimSpace(line[:eq])
+		v := strings.TrimSpace(line[eq+1:])
+		if v == "" || v == "(null)" {
+			continue
+		}
+		t, err := time.Parse("2006-01-02 15:04:05 -0700", v)
+		if err != nil {
+			continue
+		}
+		local := t.In(now.Location())
+		label := "added"
+		if k == "kMDItemLastUsedDate" {
+			label = "last opened"
+		}
+		result = append(result, Entry{
+			Tag:      "app",
+			Label:    label,
+			Time:     &local,
+			Relative: FormatRelative(now, local),
+			Detail:   fmt.Sprintf("%s  (%s)", local.Format("2006-01-02 15:04:05 MST"), filepath.Base(appPath)),
+		})
+	}
+	return result
+}
+
+// --- 8. System Events (Boot, Wake/Sleep, Backup) ---
+
+var reBootSec = regexp.MustCompile(`sec\s*=\s*(\d+)`)
+
+func probeBoot(ctx context.Context, now time.Time) []Entry {
+	tctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	if runtime.GOOS == "darwin" {
+		out, err := exec.CommandContext(tctx, "sysctl", "-n", "kern.boottime").Output()
+		if err == nil {
+			if m := reBootSec.FindStringSubmatch(string(out)); len(m) == 2 {
+				if sec, err := strconv.ParseInt(m[1], 10, 64); err == nil {
+					t := time.Unix(sec, 0).In(now.Location())
+					return []Entry{{
+						Tag:      "system",
+						Label:    "last boot",
+						Time:     &t,
+						Relative: FormatRelative(now, t),
+						Detail:   fmt.Sprintf("%s  (up %s)", t.Format("Mon 2006-01-02 15:04:05 MST"), strings.TrimSuffix(FormatRelative(now, t), " ago")),
+					}}
+				}
+			}
+		}
+	}
+	if out, err := exec.CommandContext(tctx, "uptime").Output(); err == nil {
+		return []Entry{{
+			Tag:    "system",
+			Label:  "uptime",
+			Detail: strings.TrimSpace(string(out)),
+		}}
+	}
+	return nil
+}
+
+func probeWakeSleep(ctx context.Context, now time.Time, mode string) []Entry {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	tctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	out, err := exec.CommandContext(tctx, "pmset", "-g", "log").Output()
+	if err != nil {
+		return nil
+	}
+	keyword := "Wake "
+	if mode == "sleep" {
+		keyword = "Entering Sleep"
+	}
+	lines := strings.Split(string(out), "\n")
+	var matches []Entry
+	for i := len(lines) - 1; i >= 0 && len(matches) < 3; i-- {
+		line := lines[i]
+		if !strings.Contains(line, keyword) {
+			continue
+		}
+		if len(line) < 25 {
+			continue
+		}
+		t, err := time.Parse("2006-01-02 15:04:05 -0700", line[:25])
+		if err != nil {
+			continue
+		}
+		local := t.In(now.Location())
+		matches = append(matches, Entry{
+			Tag:      "system",
+			Label:    mode,
+			Time:     &local,
+			Relative: FormatRelative(now, local),
+			Detail:   truncate(strings.TrimSpace(line[25:]), 72),
+		})
+	}
+	return matches
+}
+
+func probeBackup(ctx context.Context, now time.Time) []Entry {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	tctx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	out, err := exec.CommandContext(tctx, "tmutil", "latestbackup").Output()
+	if err != nil {
+		return []Entry{{
+			Tag:    "backup",
+			Label:  "Time Machine",
+			Detail: "no local Time Machine backup found",
+		}}
+	}
+	path := strings.TrimSpace(string(out))
+	base := filepath.Base(path)
+	// Format: YYYY-MM-DD-HHMMSS.backup or YYYY-MM-DD-HHMMSS
+	base = strings.TrimSuffix(base, ".backup")
+	base = strings.TrimSuffix(base, ".previous")
+	if t, err := time.ParseInLocation("2006-01-02-150405", base, now.Location()); err == nil {
+		return []Entry{{
+			Tag:      "backup",
+			Label:    "Time Machine",
+			Time:     &t,
+			Relative: FormatRelative(now, t),
+			Detail:   fmt.Sprintf("%s  (%s)", t.Format("2006-01-02 15:04:05 MST"), path),
+		}}
+	}
+	return []Entry{{
+		Tag:    "backup",
+		Label:  "Time Machine",
+		Detail: path,
+	}}
+}
+
+// --- 9. Timeline Since Helpers ---
+
+func probeGitSince(ctx context.Context, now, cutoff time.Time, cwd string) []Entry {
+	tctx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	sinceArg := fmt.Sprintf("--since=%d", cutoff.Unix())
+	cmd := exec.CommandContext(tctx, "git", "-C", cwd, "log", "-n", "15", sinceArg, "--format=%ct|%an|%s")
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	var entries []Entry
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if line == "" {
+			continue
+		}
+		if e, ok := parseGitLogLine(now, "commit", line); ok {
+			entries = append(entries, e)
+		}
+	}
+	return entries
+}
+
+func probeFilesSince(now, cutoff time.Time, cwd string) []Entry {
+	list, err := os.ReadDir(cwd)
+	if err != nil {
+		return nil
+	}
+	var entries []Entry
+	for _, e := range list {
+		name := e.Name()
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		mod := info.ModTime()
+		if !mod.Before(cutoff) {
+			display := name
+			if e.IsDir() {
+				display += "/"
+			}
+			entries = append(entries, Entry{
+				Tag:      "file",
+				Label:    display,
+				Time:     &mod,
+				Relative: FormatRelative(now, mod),
+				Detail:   mod.Format("2006-01-02 15:04:05"),
+			})
+		}
+		if len(entries) >= 20 {
+			break
+		}
+	}
+	return entries
+}
+
+func truncate(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	return s[:max-3] + "..."
+}

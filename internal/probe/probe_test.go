@@ -1,0 +1,137 @@
+package probe
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestFormatRelative(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	tests := []struct {
+		t    time.Time
+		want string
+	}{
+		{now.Add(-5 * time.Second), "just now"},
+		{now.Add(-45 * time.Second), "45s ago"},
+		{now.Add(-3 * time.Minute), "3m ago"},
+		{now.Add(-2*time.Hour - 15*time.Minute), "2h 15m ago"},
+		{now.Add(-3 * 24 * time.Hour), "3d ago"},
+		{now.Add(48 * time.Hour), "in 2d"},
+	}
+	for _, tc := range tests {
+		if got := FormatRelative(now, tc.t); got != tc.want {
+			t.Errorf("FormatRelative(%v) = %q, want %q", tc.t, got, tc.want)
+		}
+	}
+}
+
+func TestParseSince(t *testing.T) {
+	now := time.Date(2026, 12, 5, 15, 30, 0, 0, time.UTC)
+	got, err := ParseSince(now, "today")
+	if err != nil || got.Hour() != 0 || got.Day() != 5 {
+		t.Fatalf("ParseSince(today) = %v, %v", got, err)
+	}
+	got, err = ParseSince(now, "2h")
+	if err != nil || !got.Equal(now.Add(-2*time.Hour)) {
+		t.Fatalf("ParseSince(2h) = %v, %v", got, err)
+	}
+	got, err = ParseSince(now, "7d")
+	if err != nil || !got.Equal(now.Add(-7*24*time.Hour)) {
+		t.Fatalf("ParseSince(7d) = %v, %v", got, err)
+	}
+	if _, err := ParseSince(now, "not-a-window"); err == nil {
+		t.Error("expected error for invalid window")
+	}
+}
+
+func TestCronNextN(t *testing.T) {
+	sched, ok := ParseCron("0 9 * * 1-5")
+	if !ok {
+		t.Fatal("ParseCron failed for valid weekday schedule")
+	}
+	// Saturday 2026-12-05 10:00 UTC -> next run should be Monday 2026-12-07 09:00 UTC
+	from := time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
+	runs := sched.NextN(from, 3)
+	if len(runs) != 3 {
+		t.Fatalf("got %d runs, want 3", len(runs))
+	}
+	wantFirst := time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC)
+	if !runs[0].Equal(wantFirst) {
+		t.Errorf("first run = %v, want %v", runs[0], wantFirst)
+	}
+}
+
+func TestTimestampDateMathAndTimezone(t *testing.T) {
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+
+	ts := probeTimestamp(now, "1795099839")
+	if len(ts) != 2 || ts[0].Tag != "time" {
+		t.Fatalf("unexpected epoch entries: %+v", ts)
+	}
+
+	dm := probeDateMath(now, "+10d")
+	if len(dm) != 2 || dm[0].Time == nil || dm[0].Time.Day() != 15 {
+		t.Fatalf("unexpected date math entries: %+v", dm)
+	}
+
+	tz := probeTimezone(now, "tokyo")
+	if len(tz) != 1 || tz[0].Label != "Asia/Tokyo" {
+		t.Fatalf("unexpected tz entries: %+v", tz)
+	}
+}
+
+func TestHistoryAndBrewProbes(t *testing.T) {
+	tmp := t.TempDir()
+	now := time.Date(2026, 12, 5, 20, 0, 0, 0, time.UTC)
+
+	histPath := filepath.Join(tmp, "zsh_history")
+	histContent := strings.Join([]string{
+		": 1796400000:0;docker ps",
+		": 1796450000:0;git status",
+		": 1796490000:0;docker compose up",
+	}, "\n") + "\n"
+	if err := os.WriteFile(histPath, []byte(histContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	histEntries := probeHistory(now, "docker", histPath)
+	if len(histEntries) != 2 || !strings.Contains(histEntries[0].Label, "2 runs") {
+		t.Fatalf("unexpected history entries: %+v", histEntries)
+	}
+
+	cellar := filepath.Join(tmp, "Cellar")
+	recDir := filepath.Join(cellar, "demo", "1.2.3")
+	if err := os.MkdirAll(recDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(recDir, "INSTALL_RECEIPT.json"), []byte(`{"time": 1796495000}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	brewEntries := probeBrewFormula(now, "demo", []string{cellar})
+	if len(brewEntries) != 1 || brewEntries[0].Label != "demo 1.2.3" {
+		t.Fatalf("unexpected brew entries: %+v", brewEntries)
+	}
+
+	res, err := RunSince(context.Background(), "today", Options{
+		Now:        now,
+		CWD:        tmp,
+		CellarDirs: []string{cellar},
+	})
+	if err != nil {
+		t.Fatalf("RunSince failed: %v", err)
+	}
+	foundBrew := false
+	for _, e := range res.Entries {
+		if e.Tag == "brew" && e.Label == "demo 1.2.3" {
+			foundBrew = true
+		}
+	}
+	if !foundBrew {
+		t.Errorf("expected demo 1.2.3 in RunSince results: %+v", res.Entries)
+	}
+}
