@@ -19,7 +19,7 @@ _when() {
       return 0
       ;;
     -only)
-      COMPREPLY=( $(compgen -W "brew git files downloads history apps system backup desktop wake launchd brew_casks ssh dotfiles" -- "$cur") )
+      COMPREPLY=( $(compgen -W "brew git files downloads history apps system backup desktop wake sleep launchd brew_casks ssh dotfiles crashes mac_updates screenshots trash documents local_bin python_tools cargo_bins node_globals" -- "$cur") )
       return 0
       ;;
   esac

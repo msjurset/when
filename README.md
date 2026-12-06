@@ -48,7 +48,7 @@ when -init-config
 ```
 
 - **Enabled by default (high-signal)**: `brew`, `git` (CWD or 1-level child repos), `files` (CWD), `downloads` (`~/Downloads`), `history` (Zsh summary), `apps` (`/Applications`), `system` (boot), `backup` (Time Machine).
-- **Disabled by default (opt-in)**: `desktop`, `wake`, `launchd`, `brew_casks`, `ssh`, `dotfiles`.
+- **Disabled by default (opt-in)**: `desktop`, `wake`, `sleep`, `launchd`, `brew_casks`, `ssh`, `dotfiles`, `crashes`, `mac_updates`, `screenshots`, `trash`, `documents`, `local_bin`, `python_tools`, `cargo_bins`, `node_globals`.
 - Query any source on demand without editing config using `-only`:
   ```sh
   when -since today -only brew,git

@@ -186,3 +186,25 @@ func TestFormatPmsetDetail(t *testing.T) {
 		t.Errorf("wake detail = %q, want %q", gotWake, wantWake)
 	}
 }
+
+func TestParseInstallHistoryPlist(t *testing.T) {
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	cutoff := now.Add(-48 * time.Hour)
+	xml := `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><array>
+<dict>
+	<key>date</key><date>2026-12-05T15:00:00Z</date>
+	<key>displayName</key><string>Demo App</string>
+	<key>displayVersion</key><string>2.1.0</string>
+</dict>
+<dict>
+	<key>date</key><date>2025-01-01T00:00:00Z</date>
+	<key>displayName</key><string>Old Pkg</string>
+	<key>displayVersion</key><string>1.0</string>
+</dict>
+</array></plist>`
+	entries := parseInstallHistoryPlist(now, cutoff, xml)
+	if len(entries) != 1 || entries[0].Detail != "Demo App 2.1.0" {
+		t.Fatalf("unexpected install history entries: %+v", entries)
+	}
+}

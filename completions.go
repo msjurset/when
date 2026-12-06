@@ -34,7 +34,7 @@ _when() {
     '-init-config[Create default config file at ~/.config/when/config.toml]' \
     '-force[Overwrite existing config file when used with -init-config]' \
     '-since[Show timeline of local activity since window]:window:(today yesterday 1h 2h 24h 7d 2w)' \
-    '-only[Comma-separated source filter for -since]:sources:(brew git files downloads history apps system backup desktop wake launchd brew_casks ssh dotfiles)' \
+    '-only[Comma-separated source filter for -since]:sources:(brew git files downloads history apps system backup desktop wake sleep launchd brew_casks ssh dotfiles crashes mac_updates screenshots trash documents local_bin python_tools cargo_bins node_globals)' \
     '-explain[Explain which probes and data sources when uses for the target]' \
     '-no-header[Omit table column headers]' \
     '-json[Output structured JSON]' \
@@ -75,7 +75,7 @@ const bashCompletion = `_when() {
       return 0
       ;;
     -only)
-      COMPREPLY=( $(compgen -W "brew git files downloads history apps system backup desktop wake launchd brew_casks ssh dotfiles" -- "$cur") )
+      COMPREPLY=( $(compgen -W "brew git files downloads history apps system backup desktop wake sleep launchd brew_casks ssh dotfiles crashes mac_updates screenshots trash documents local_bin python_tools cargo_bins node_globals" -- "$cur") )
       return 0
       ;;
   esac

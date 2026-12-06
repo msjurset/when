@@ -22,12 +22,22 @@ type SinceSources struct {
 	Backup    bool
 
 	// Default OFF (opt-in / lower-signal)
-	Desktop   bool
-	Wake      bool
-	Launchd   bool
-	BrewCasks bool
-	SSH       bool
-	Dotfiles  bool
+	Desktop     bool
+	Wake        bool
+	Sleep       bool
+	Launchd     bool
+	BrewCasks   bool
+	SSH         bool
+	Dotfiles    bool
+	Crashes     bool
+	MacUpdates  bool
+	Screenshots bool
+	Trash       bool
+	Documents   bool
+	LocalBin    bool
+	PythonTools bool
+	CargoBins   bool
+	NodeGlobals bool
 }
 
 // Config holds user preferences loaded from ~/.config/when/config.toml.
@@ -138,17 +148,29 @@ backup = true         # Latest Time Machine backup (if within window)
 # Lower-signal / opt-in sources (OFF by default; can also be queried anytime via -only)
 desktop = false       # Files modified on ~/Desktop
 wake = false          # macOS wake events (pmset -g log)
+sleep = false         # macOS sleep transitions (pmset -g log)
 launchd = false       # LaunchAgents/LaunchDaemons plists modified
 brew_casks = false    # Homebrew Caskroom casks installed/updated
 ssh = false           # Files modified in ~/.ssh
 dotfiles = false      # Shell/config files modified (~/.zshrc, ~/.zsh.d, ~/.config)
+crashes = false       # macOS crash reports (~/Library/Logs/DiagnosticReports)
+mac_updates = false   # macOS / App Store / .pkg installs (/Library/Receipts/InstallHistory.plist)
+screenshots = false   # Screenshots & screen recordings (com.apple.screencapture / ~/Desktop)
+trash = false         # Files moved to ~/.Trash
+documents = false     # Files modified in ~/Documents
+local_bin = false     # Custom binaries/scripts updated in ~/.local/bin and $GOBIN
+python_tools = false  # uv (~/.local/share/uv/tools) and pipx (~/.local/pipx/venvs) tools
+cargo_bins = false    # Rust binaries updated in ~/.cargo/bin
+node_globals = false  # Global npm packages updated in lib/node_modules
 `
 }
 
 // AllSourceNames lists all valid source names for `-only`.
 var AllSourceNames = []string{
 	"brew", "git", "files", "downloads", "history", "apps", "system", "backup",
-	"desktop", "wake", "launchd", "brew_casks", "ssh", "dotfiles",
+	"desktop", "wake", "sleep", "launchd", "brew_casks", "ssh", "dotfiles",
+	"crashes", "mac_updates", "screenshots", "trash", "documents",
+	"local_bin", "python_tools", "cargo_bins", "node_globals",
 }
 
 // ApplyOnlyFilter returns a SinceSources with ONLY the comma-separated sources enabled.
@@ -195,6 +217,8 @@ func (s *SinceSources) SetByName(name string, val bool) bool {
 		s.Desktop = val
 	case "wake":
 		s.Wake = val
+	case "sleep":
+		s.Sleep = val
 	case "launchd":
 		s.Launchd = val
 	case "brew_casks", "casks", "cask":
@@ -203,6 +227,24 @@ func (s *SinceSources) SetByName(name string, val bool) bool {
 		s.SSH = val
 	case "dotfiles":
 		s.Dotfiles = val
+	case "crashes", "crash":
+		s.Crashes = val
+	case "mac_updates", "updates":
+		s.MacUpdates = val
+	case "screenshots", "screenshot":
+		s.Screenshots = val
+	case "trash":
+		s.Trash = val
+	case "documents", "docs":
+		s.Documents = val
+	case "local_bin", "bin":
+		s.LocalBin = val
+	case "python_tools", "uv", "pipx":
+		s.PythonTools = val
+	case "cargo_bins", "cargo":
+		s.CargoBins = val
+	case "node_globals", "npm":
+		s.NodeGlobals = val
 	default:
 		return false
 	}

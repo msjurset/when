@@ -17,7 +17,7 @@ import (
 	"github.com/msjurset/when/internal/probe"
 )
 
-var version = "0.6.1"
+var version = "0.7.0"
 
 var reNegDateOffset = regexp.MustCompile(`^-\d+(mo|[dwhmsy])$`)
 
@@ -44,7 +44,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	initConfig := fs.Bool("init-config", false, "Create default config file at ~/.config/when/config.toml")
 	forceFlag := fs.Bool("force", false, "Overwrite existing config file when used with -init-config")
 	sinceFlag := fs.String("since", "", "Show timeline of local activity since window (today, yesterday, 2h, 7d, YYYY-MM-DD)")
-	onlyFlag := fs.String("only", "", "Comma-separated source filter for -since (brew,git,files,downloads,history,apps,system,backup,desktop,wake,launchd,brew_casks,ssh,dotfiles)")
+	onlyFlag := fs.String("only", "", "Comma-separated source filter for -since (see `when -explain -since today` for all 24 sources)")
 	explainFlag := fs.Bool("explain", false, "Explain which probes and data sources `when` uses for the target without running them")
 	noHeader := fs.Bool("no-header", false, "Omit table column headers")
 	jsonOut := fs.Bool("json", false, "Output structured JSON")
@@ -416,15 +416,15 @@ func isTTYFile(f *os.File) bool {
 
 func tagColor(tag string) string {
 	switch tag {
-	case "brew", "cask":
+	case "brew", "cask", "pkg", "bin", "python", "cargo", "npm":
 		return "32"
 	case "git":
 		return "35"
-	case "history", "download", "desktop", "dotfile":
+	case "history", "download", "desktop", "dotfile", "doc", "screen":
 		return "36"
 	case "cron", "launchd", "http":
 		return "34"
-	case "cert", "domain", "ssh":
+	case "cert", "domain", "ssh", "crash", "trash":
 		return "31"
 	case "proc", "system", "backup":
 		return "33"

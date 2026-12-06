@@ -40,11 +40,11 @@ wake = true
 		t.Errorf("unexpected parsed config: %+v", cfg)
 	}
 
-	only, err := ApplyOnlyFilter("brew,dotfiles")
+	only, err := ApplyOnlyFilter("brew,dotfiles,crashes,mac_updates,local_bin")
 	if err != nil {
 		t.Fatalf("ApplyOnlyFilter failed: %v", err)
 	}
-	if !only.Brew || !only.Dotfiles || only.Git || only.Downloads {
+	if !only.Brew || !only.Dotfiles || !only.Crashes || !only.MacUpdates || !only.LocalBin || only.Git || only.Downloads {
 		t.Errorf("unexpected ApplyOnlyFilter result: %+v", only)
 	}
 	if _, err := ApplyOnlyFilter("not_a_source"); err == nil {
