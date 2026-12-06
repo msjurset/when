@@ -199,14 +199,14 @@ func Explain(target string, opts Options) ExplainPlan {
 	}
 
 	// 8. General concurrent multi-probe fan-out
-	cellarDesc := strings.Join(cellarDirs, ", ")
-	if cellarDesc == "" {
-		cellarDesc = "/opt/homebrew/Cellar"
+	cellarRoot := "/opt/homebrew/Cellar"
+	if len(cellarDirs) > 0 {
+		cellarRoot = cellarDirs[0]
 	}
 	steps := []ExplainStep{
 		{Tag: "file", Source: "os.Stat + git log -1", Detail: fmt.Sprintf("Checks %s (relative to CWD) for mtime, macOS birthtime, X.509 cert expiry (.pem/.crt), and last git commit.", target)},
 		{Tag: "git", Source: "git rev-parse + git log -1", Detail: fmt.Sprintf("Checks whether %q is a git branch, tag, or commit SHA in %s.", target, cwd)},
-		{Tag: "brew", Source: filepath.Join(cellarDesc, target, "*", "INSTALL_RECEIPT.json"), Detail: "Reads Homebrew install/update epoch directly from the Cellar receipt (zero `brew` subprocess)."},
+		{Tag: "brew", Source: filepath.Join(cellarRoot, target, "*", "INSTALL_RECEIPT.json"), Detail: "Reads Homebrew install/update epoch directly from the Cellar receipt (zero `brew` subprocess)."},
 		{Tag: "history", Source: histFile, Detail: "Scans Zsh EXTENDED_HISTORY timestamps for first run, last run, and total run count."},
 		{Tag: "cron", Source: "crontab -l", Detail: fmt.Sprintf("Matches active crontab commands containing %q and computes their next fire time.", target)},
 	}
@@ -221,12 +221,12 @@ func Explain(target string, opts Options) ExplainPlan {
 		steps = append(steps,
 			ExplainStep{
 				Tag:    "launchd",
-				Source: "~/Library/LaunchAgents, /Library/Launch{Agents,Daemons}",
+				Source: "~/Library/LaunchAgents + /Library/Launch*",
 				Detail: fmt.Sprintf("Scans matching *%s*.plist files for StartInterval, StartCalendarInterval, or KeepAlive.", target),
 			},
 			ExplainStep{
 				Tag:    "app",
-				Source: "mdls on /Applications/" + target + ".app",
+				Source: "mdls /Applications/" + target + ".app",
 				Detail: "Reads Spotlight kMDItemLastUsedDate and kMDItemDateAdded metadata.",
 			},
 		)

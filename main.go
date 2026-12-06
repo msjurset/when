@@ -17,7 +17,7 @@ import (
 	"github.com/msjurset/when/internal/probe"
 )
 
-var version = "0.6.0"
+var version = "0.6.1"
 
 var reNegDateOffset = regexp.MustCompile(`^-\d+(mo|[dwhmsy])$`)
 
@@ -126,7 +126,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			if *jsonOut {
 				return writeJSON(stdout, plan)
 			}
-			renderExplainPlan(stdout, plan, color)
+			renderExplainPlan(stdout, plan, color, termW)
 			return 0
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -166,7 +166,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			if i > 0 {
 				fmt.Fprintln(stdout)
 			}
-			renderExplainPlan(stdout, plan, color)
+			renderExplainPlan(stdout, plan, color, termW)
 		}
 		if *jsonOut {
 			if len(plans) == 1 {
@@ -316,7 +316,7 @@ func renderResult(w io.Writer, res probe.Result, color, verbose, showHeader, sho
 	}
 }
 
-func renderExplainPlan(w io.Writer, plan probe.ExplainPlan, color bool) {
+func renderExplainPlan(w io.Writer, plan probe.ExplainPlan, color bool, termW int) {
 	fmt.Fprintf(w, "%sTarget:%s  %s\n", ansi(color, "1"), ansi(color, "0"), plan.Target)
 	fmt.Fprintf(w, "%sRoute:%s   %s%s%s\n", ansi(color, "1"), ansi(color, "0"), ansi(color, "36"), plan.Route, ansi(color, "0"))
 	if plan.Summary != "" {
@@ -333,15 +333,26 @@ func renderExplainPlan(w io.Writer, plan probe.ExplainPlan, color bool) {
 				wSrc = len(s.Source)
 			}
 		}
-		if wSrc > 42 {
-			wSrc = 42
+		prefixWidth := 2 + wTag + 2 + wSrc + 2
+		detailWidth := 0
+		if termW > 0 && termW-prefixWidth >= 24 {
+			detailWidth = termW - prefixWidth
 		}
+		indent := strings.Repeat(" ", prefixWidth)
 		for _, s := range plan.Steps {
 			tag := fmt.Sprintf("[%s]", s.Tag)
+			lines := wrapText(s.Detail, detailWidth)
+			first := ""
+			if len(lines) > 0 {
+				first = lines[0]
+			}
 			fmt.Fprintf(w, "  %s%-*s%s  %s%-*s%s  %s\n",
 				ansi(color, tagColor(s.Tag)), wTag, tag, ansi(color, "0"),
 				ansi(color, "1"), wSrc, s.Source, ansi(color, "0"),
-				s.Detail)
+				first)
+			for _, cont := range lines[1:] {
+				fmt.Fprintf(w, "%s%s\n", indent, cont)
+			}
 		}
 	}
 	if len(plan.Disabled) > 0 {
