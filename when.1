@@ -1,4 +1,4 @@
-.TH WHEN 1 "December 2026" "when 0.2.0" "User Commands"
+.TH WHEN 1 "December 2026" "when 0.3.0" "User Commands"
 .SH NAME
 when \- local timeline, timestamp, schedule, and expiration inspector
 .SH SYNOPSIS
@@ -38,9 +38,11 @@ Parses 5-field cron expressions (and \fB@daily\fR/\fB@hourly\fR presets) to
 show the next 5 trigger times, and inspects macOS \fILaunchAgents\fR/\fILaunchDaemons\fR
 schedules.
 .TP
-.B TLS certificates
-Accepts \fBhttps://host[:port]\fR or local \fI.pem\fR/\fI.crt\fR files to show
-certificate issuance and expiration dates.
+.B Domains, HTTP & TLS certificates
+Accepts bare domains (\fBgithub.com\fR), \fBhttp://\fR / \fBhttps://\fR URLs,
+or local \fI.pem\fR/\fI.crt\fR files to show RDAP domain registration, renewal,
+and expiration dates alongside TLS certificate validity and HTTP
+\fBLast-Modified\fR/\fBExpires\fR headers.
 .TP
 .B Timestamps, date math & timezones
 Converts 10-digit/13-digit Unix epochs and ISO-8601 strings, computes relative

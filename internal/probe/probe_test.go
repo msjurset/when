@@ -135,3 +135,18 @@ func TestHistoryAndBrewProbes(t *testing.T) {
 		t.Errorf("expected demo 1.2.3 in RunSince results: %+v", res.Entries)
 	}
 }
+
+func TestDomainHelpers(t *testing.T) {
+	if !looksLikeDomain("github.com", "") {
+		t.Error("expected github.com to look like a domain")
+	}
+	if looksLikeDomain("README.md", "") {
+		t.Error("expected README.md not to look like a domain")
+	}
+	if got := registrableDomain("www.github.com"); got != "github.com" {
+		t.Errorf("registrableDomain(www.github.com) = %q, want github.com", got)
+	}
+	if got := registrableDomain("sub.example.co.uk"); got != "example.co.uk" {
+		t.Errorf("registrableDomain(sub.example.co.uk) = %q, want example.co.uk", got)
+	}
+}

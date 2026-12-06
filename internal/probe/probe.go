@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -80,9 +82,9 @@ func Run(ctx context.Context, target string, opts Options) Result {
 		return res
 	}
 
-	// TLS URL probe (https://...)
-	if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "tls://") {
-		res.Entries = probeTLSURL(ctx, now, target)
+	// Web / Domain / TLS URL probe (https://..., http://..., tls://..., or bare domain like github.com)
+	if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "tls://") || looksLikeDomain(target, opts.CWD) {
+		res.Entries = probeWebAndDomain(ctx, now, target)
 		res.ElapsedMs = float64(time.Since(start).Microseconds()) / 1000.0
 		return res
 	}
@@ -254,20 +256,24 @@ func tagOrder(tag string) int {
 		return 1
 	case "cert":
 		return 2
-	case "git":
+	case "domain":
 		return 3
-	case "brew":
+	case "http":
 		return 4
-	case "app":
+	case "git":
 		return 5
-	case "proc":
+	case "brew":
 		return 6
-	case "launchd":
+	case "app":
 		return 7
-	case "history":
+	case "proc":
 		return 8
-	default:
+	case "launchd":
 		return 9
+	case "history":
+		return 10
+	default:
+		return 11
 	}
 }
 
@@ -396,6 +402,246 @@ func probeTLSURL(ctx context.Context, now time.Time, raw string) []Entry {
 		return nil
 	}
 	return formatCertEntries(now, certs[0])
+}
+
+var reDomainLike = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)+$`)
+
+// looksLikeDomain returns true for bare domain names (e.g. "github.com") that do
+// not match an existing local file or common file extension.
+func looksLikeDomain(target, cwd string) bool {
+	if !reDomainLike.MatchString(target) {
+		return false
+	}
+	if _, err := os.Stat(target); err == nil {
+		return false
+	}
+	if cwd != "" {
+		if _, err := os.Stat(filepath.Join(cwd, target)); err == nil {
+			return false
+		}
+	}
+	// Avoid treating common source/config filenames as domains
+	lower := strings.ToLower(target)
+	for _, ext := range []string{
+		".go", ".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".sh", ".zsh",
+		".py", ".js", ".ts", ".rs", ".rb", ".c", ".h", ".cpp", ".swift", ".java",
+		".pem", ".crt", ".cer", ".key", ".log", ".env", ".plist", ".xml", ".html",
+		".css", ".sql", ".csv", ".tar", ".gz", ".zip", ".png", ".jpg", ".pdf", ".1",
+	} {
+		if strings.HasSuffix(lower, ext) {
+			return false
+		}
+	}
+	// Require a TLD of at least 2 alpha characters
+	dot := strings.LastIndexByte(lower, '.')
+	tld := lower[dot+1:]
+	if len(tld) < 2 || len(tld) > 24 {
+		return false
+	}
+	for i := 0; i < len(tld); i++ {
+		if tld[i] < 'a' || tld[i] > 'z' {
+			return false
+		}
+	}
+	return true
+}
+
+func probeWebAndDomain(ctx context.Context, now time.Time, raw string) []Entry {
+	lower := strings.ToLower(strings.TrimSpace(raw))
+	isHTTP := strings.HasPrefix(lower, "http://")
+	isTLSOnly := strings.HasPrefix(lower, "tls://")
+
+	normalized := raw
+	if !strings.Contains(normalized, "://") {
+		normalized = "https://" + normalized
+	} else if isTLSOnly {
+		normalized = "https://" + raw[6:]
+	}
+	u, err := url.Parse(normalized)
+	if err != nil || u.Hostname() == "" {
+		return nil
+	}
+	host := u.Hostname()
+	rootDomain := registrableDomain(host)
+
+	var (
+		wg      sync.WaitGroup
+		mu      sync.Mutex
+		entries []Entry
+	)
+	add := func(list []Entry) {
+		if len(list) == 0 {
+			return
+		}
+		mu.Lock()
+		entries = append(entries, list...)
+		mu.Unlock()
+	}
+
+	// 1. RDAP domain registration / renewal / expiration
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		add(probeRDAPDomain(ctx, now, rootDomain))
+	}()
+
+	// 2. TLS certificate (always for https://, tls://, bare domain, and also for http:// host on 443)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		tlsTarget := "https://" + u.Host
+		if isHTTP && u.Port() == "80" {
+			tlsTarget = "https://" + host
+		}
+		certEntries := probeTLSURL(ctx, now, tlsTarget)
+		// If plain http:// has no HTTPS listener on 443, suppress TLS error noise
+		if isHTTP && len(certEntries) == 1 && certEntries[0].Label == "error" {
+			return
+		}
+		add(certEntries)
+	}()
+
+	// 3. HTTP HEAD headers (Last-Modified / Expires) when http:// or https:// was explicitly given
+	if !isTLSOnly && (isHTTP || strings.HasPrefix(lower, "https://")) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			add(probeHTTPHead(ctx, now, raw))
+		}()
+	}
+
+	wg.Wait()
+
+	sort.SliceStable(entries, func(i, j int) bool {
+		return tagOrder(entries[i].Tag) < tagOrder(entries[j].Tag)
+	})
+	return entries
+}
+
+func registrableDomain(host string) string {
+	parts := strings.Split(strings.ToLower(strings.TrimSuffix(host, ".")), ".")
+	if len(parts) <= 2 {
+		return strings.Join(parts, ".")
+	}
+	// Handle common 2-label public suffixes (co.uk, com.au, co.jp, org.uk, etc.)
+	last2 := parts[len(parts)-2] + "." + parts[len(parts)-1]
+	switch last2 {
+	case "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au", "co.jp", "ne.jp", "co.nz", "com.br", "co.in":
+		if len(parts) >= 3 {
+			return strings.Join(parts[len(parts)-3:], ".")
+		}
+	}
+	return strings.Join(parts[len(parts)-2:], ".")
+}
+
+func probeRDAPDomain(ctx context.Context, now time.Time, domain string) []Entry {
+	tctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(tctx, http.MethodGet, "https://rdap.org/domain/"+url.PathEscape(domain), nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("Accept", "application/rdap+json, application/json")
+	req.Header.Set("User-Agent", "when-cli/0.3")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil
+	}
+
+	var payload struct {
+		LDHName string `json:"ldhName"`
+		Events  []struct {
+			Action string `json:"eventAction"`
+			Date   string `json:"eventDate"`
+		} `json:"events"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 256*1024)).Decode(&payload); err != nil {
+		return nil
+	}
+
+	name := strings.ToLower(payload.LDHName)
+	if name == "" {
+		name = domain
+	}
+
+	var entries []Entry
+	for _, ev := range payload.Events {
+		action := strings.ToLower(strings.TrimSpace(ev.Action))
+		var label string
+		switch action {
+		case "registration":
+			label = "registered"
+		case "expiration":
+			label = "expires"
+		case "last changed":
+			label = "updated"
+		default:
+			continue
+		}
+		t, err := time.Parse(time.RFC3339, strings.TrimSpace(ev.Date))
+		if err != nil {
+			continue
+		}
+		local := t.In(now.Location())
+		entries = append(entries, Entry{
+			Tag:      "domain",
+			Label:    label,
+			Time:     &local,
+			Relative: FormatRelative(now, local),
+			Detail:   name,
+		})
+	}
+	return entries
+}
+
+func probeHTTPHead(ctx context.Context, now time.Time, rawURL string) []Entry {
+	tctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(tctx, http.MethodHead, rawURL, nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("User-Agent", "when-cli/0.3")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+
+	var entries []Entry
+	if lm := resp.Header.Get("Last-Modified"); lm != "" {
+		if t, err := http.ParseTime(lm); err == nil {
+			local := t.In(now.Location())
+			entries = append(entries, Entry{
+				Tag:      "http",
+				Label:    "last-modified",
+				Time:     &local,
+				Relative: FormatRelative(now, local),
+				Detail:   resp.Request.URL.String(),
+			})
+		}
+	}
+	if exp := resp.Header.Get("Expires"); exp != "" {
+		if t, err := http.ParseTime(exp); err == nil && t.Year() > 1990 {
+			local := t.In(now.Location())
+			entries = append(entries, Entry{
+				Tag:      "http",
+				Label:    "http expires",
+				Time:     &local,
+				Relative: FormatRelative(now, local),
+				Detail:   resp.Request.URL.String(),
+			})
+		}
+	}
+	return entries
 }
 
 func formatCertEntries(now time.Time, cert *x509.Certificate) []Entry {

@@ -16,7 +16,7 @@ import (
 	"github.com/msjurset/when/internal/probe"
 )
 
-var version = "0.2.0"
+var version = "0.3.0"
 
 var reNegDateOffset = regexp.MustCompile(`^-\d+(mo|[dwhmsy])$`)
 
@@ -237,8 +237,10 @@ func tagColor(tag string) string {
 		return "36"
 	case "cron", "launchd":
 		return "34"
-	case "cert":
+	case "cert", "domain":
 		return "31"
+	case "http":
+		return "34"
 	case "proc", "system", "backup":
 		return "33"
 	default:

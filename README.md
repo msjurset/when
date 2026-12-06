@@ -34,7 +34,7 @@ make install
 - **Files, Directories & Git Refs**: `when README.md`, `when v0.2.0`, `when main` — filesystem created/modified dates plus git commit timestamps.
 - **Processes & Listening Ports**: `when :8080`, `when pid:1234`, `when postgres` — exact start time and uptime.
 - **Cron & LaunchAgents**: `when '0 9 * * 1-5'`, `when @daily`, `when com.example.job` — next 5 cron trigger times and LaunchAgent/Daemon schedules.
-- **TLS Certificates**: `when https://example.com`, `when cert.pem` — issuance and expiration dates with relative countdown.
+- **Domains, HTTP & TLS Certificates**: `when github.com`, `when http://apple.com`, `when https://example.com`, `when cert.pem` — RDAP domain registration/update/expiration dates, TLS certificate issuance and expiry, and HTTP `Last-Modified`/`Expires` headers.
 - **Epochs, Date Math & World Clock**: `when 1795099839`, `when +90d`, `when -14d`, `when tokyo`, `when utc`, `when America/New_York`.
 - **System Events & macOS Apps**: `when boot`, `when wake`, `when sleep`, `when backup`, `when Ghostty`.
 - **Pipe-Aware**: Pipe targets on stdin (`printf "node\nuv\n" | when`).
